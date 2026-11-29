@@ -125,5 +125,6 @@ func ForgetFact(ctx context.Context, db *sql.DB, id, scope string) error {
 	if count != 1 {
 		return sql.ErrNoRows
 	}
+	DispatchEvent(ctx, db, "fact.forgotten", map[string]any{"id": id, "scope": normalized})
 	return nil
 }

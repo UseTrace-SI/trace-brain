@@ -66,7 +66,7 @@ func Open(path string) (*sql.DB, error) {
 
 // SchemaVersion is the PRAGMA user_version written by this binary. Databases
 // created before schema versioning report 0 and are upgraded in place.
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 // migration upgrades a database from version-1 to version inside the single
 // IMMEDIATE transaction opened by migrate. Steps must be safe to apply to any
@@ -85,6 +85,7 @@ var migrations = []migration{
 	{4, "keyed-marker content fingerprints", migrateRefingerprint},
 	{5, "restore cleared content fingerprints", backfillContentHashes},
 	{6, "memory scope and updated_at columns", migrateMemoryColumns},
+	{7, "webhooks and patterns", migrateWebhooksPatterns},
 }
 
 // ErrNewerSchema reports a database written by a newer release.
@@ -271,6 +272,13 @@ DELETE FROM memory_revisions WHERE rowid IN (
     FROM memory_revisions
   ) WHERE retention_rank > %d
 );
+
+CREATE TABLE IF NOT EXISTS webhooks (
+ id TEXT PRIMARY KEY, url TEXT NOT NULL, secret TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS webhooks_url ON webhooks(url);
+CREATE TABLE IF NOT EXISTS patterns (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, pattern TEXT NOT NULL, count INTEGER NOT NULL,
+ example TEXT, created_at INTEGER NOT NULL, UNIQUE(kind,pattern));
 `, maxMemoryRevisions, maxMemoryRevisions)
 	_, err := tx.Exec(schema)
 	return err
@@ -376,6 +384,18 @@ func migrateRefingerprint(tx *sql.Tx) error {
 		return err
 	}
 	return backfillContentHashes(tx)
+}
+
+
+// migrateWebhooksPatterns creates webhook and pattern storage for older databases.
+func migrateWebhooksPatterns(tx *sql.Tx) error {
+	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS webhooks (
+ id TEXT PRIMARY KEY, url TEXT NOT NULL, secret TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS webhooks_url ON webhooks(url);
+CREATE TABLE IF NOT EXISTS patterns (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, pattern TEXT NOT NULL, count INTEGER NOT NULL,
+ example TEXT, created_at INTEGER NOT NULL, UNIQUE(kind,pattern));`)
+	return err
 }
 
 // migrateMemoryColumns ensures older databases gain the scope and updated_at

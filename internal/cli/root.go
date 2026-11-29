@@ -84,7 +84,7 @@ func newRootWithModelProvider(factory modelFactory) *cobra.Command {
 	}
 	root.AddCommand(versionCmd())
 	root.AddCommand(&cobra.Command{Use: "capabilities", Short: "Report retrieval modes and network policy without probing services", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"protocol": 1, "retrieval": map[string]any{"default": "sqlite_bm25", "legacy_semantic_flag": "hashed_words", "learned": "explicit_local_ollama", "model_service": "not_probed", "mcp_learned": "owner_opt_in_pinned_local_model", "mcp_learned_default": false}, "context_network": false, "memory_lifecycle": []string{"get", "update", "history", "forget", "verify_references"}, "workspace_retrieval": "explicit_read_only_databases", "documents": map[string]any{"sources": "explicit_local_text_and_docx_body", "formats": []string{"md", "markdown", "txt", "rst", "docx_body"}, "docx_input_bytes": 2097152, "docx_text_bytes": 131072, "docx_xml_bytes": 4194304, "remote_connectors": false, "hosted_publication": false}, "facts": map[string]any{"input": "explicit_and_extracted_evidence_linked_claims", "temporal": "validity_and_recorded_time", "evidence": "current_or_captured_hash", "captured_evidence_budget_bytes": 33554432, "automatic_extraction": "offline_rules_on_setup_and_refresh", "learned_extraction": "explicit_local_ollama", "invalidation": "derived_from_newer_contradicting_claims", "source_verified": false}})
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"protocol": 1, "retrieval": map[string]any{"default": "sqlite_bm25", "legacy_semantic_flag": "hashed_words", "learned": "explicit_local_ollama", "model_service": "not_probed", "mcp_learned": "owner_opt_in_pinned_local_model", "mcp_learned_default": false}, "context_network": false, "memory_lifecycle": []string{"get", "update", "history", "forget", "verify_references"}, "workspace_retrieval": "explicit_read_only_databases", "documents": map[string]any{"sources": "explicit_local_text_and_office_body", "formats": []string{"md", "markdown", "txt", "rst", "docx", "pdf", "xlsx", "pptx"}, "docx_input_bytes": 2097152, "docx_text_bytes": 131072, "docx_xml_bytes": 4194304, "remote_connectors": false, "hosted_publication": false}, "facts": map[string]any{"input": "explicit_and_extracted_evidence_linked_claims", "temporal": "validity_and_recorded_time", "evidence": "current_or_captured_hash", "captured_evidence_budget_bytes": 33554432, "automatic_extraction": "offline_rules_on_setup_and_refresh", "learned_extraction": "explicit_local_ollama", "invalidation": "derived_from_newer_contradicting_claims", "source_verified": false}})
 	}})
 	root.AddCommand(statusCmd())
 	root.AddCommand(rememberCmd())
@@ -95,6 +95,7 @@ func newRootWithModelProvider(factory modelFactory) *cobra.Command {
 	root.AddCommand(verifyCmd())
 	root.AddCommand(workspaceCmd())
 	root.AddCommand(documentsCmd())
+	root.AddCommand(docsCmd())
 	root.AddCommand(factsCmd())
 	root.AddCommand(embedCmd(factory))
 	root.AddCommand(semanticCmd(factory))
@@ -109,6 +110,8 @@ func newRootWithModelProvider(factory modelFactory) *cobra.Command {
 	root.AddCommand(vizCmd())
 	root.AddCommand(dashCmd())
 	root.AddCommand(setupCmd())
+	root.AddCommand(webhookCmd())
+	root.AddCommand(patternsCmd())
 	root.AddCommand(mcpCmd(factory))
 	root.AddCommand(contextCmd(factory))
 	root.AddCommand(refreshCmd())

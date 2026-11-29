@@ -209,5 +209,9 @@ func Remember(ctx context.Context, db *sql.DB, id, scope, content, source string
 	if _, err := tx.ExecContext(ctx, "INSERT INTO memory_revisions(memory_id,revision,scope,content,recorded_at) VALUES(?,1,?,?,?)", id, scope, content, at); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	DispatchEvent(ctx, db, "memory.added", map[string]any{"id": id, "scope": scope, "content": content, "source": source, "created_at": at})
+	return nil
 }
