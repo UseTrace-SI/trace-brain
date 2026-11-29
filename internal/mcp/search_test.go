@@ -219,3 +219,32 @@ func TestBrainSearchDoesNotEchoSecretFragments(t *testing.T) {
 		t.Fatalf("secret-only query: %+v %v", out, err)
 	}
 }
+
+func TestBrainSearchCompactProgressiveDisclosure(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/m.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	longBody := "architecture decision:\n\t" + strings.Repeat("token budget matters ", 20)
+	if err := store.Remember(ctx, db, "m-long", "project", longBody, "manual", time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	s := New(db)
+	_, full, err := s.search(ctx, nil, searchInput{Query: "architecture"})
+	if err != nil || len(full.Memories) != 1 || full.Memories[0].ContentTruncated {
+		t.Fatalf("full search: %+v err=%v", full, err)
+	}
+	_, compact, err := s.search(ctx, nil, searchInput{Query: "architecture", Compact: true})
+	if err != nil || len(compact.Memories) != 1 {
+		t.Fatalf("compact search: %+v err=%v", compact, err)
+	}
+	m := compact.Memories[0]
+	if !m.ContentTruncated || !strings.HasSuffix(m.Content, "...") || len([]rune(m.Content)) != 123 {
+		t.Fatalf("expected 120-rune preview + ellipsis, got len=%d truncated=%v content=%q", len([]rune(m.Content)), m.ContentTruncated, m.Content)
+	}
+	if strings.ContainsAny(m.Content, "\n\t") {
+		t.Fatalf("compact preview should collapse whitespace: %q", m.Content)
+	}
+}

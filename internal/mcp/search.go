@@ -7,28 +7,31 @@ import (
 	"strings"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type searchInput struct {
-	Query string `json:"query,omitempty" jsonschema:"words to search for, matched literally with English stemming; empty lists the most recent memories"`
-	Scope string `json:"scope,omitempty" jsonschema:"exact memory scope filter, for example project or sessions"`
-	Since string `json:"since,omitempty" jsonschema:"only memories created at or after this RFC3339 time or within this relative age (for example 90m, 36h or 7d)"`
-	Limit int    `json:"limit,omitempty" jsonschema:"maximum memories to return (1–50, default 20)"`
+	Query   string `json:"query,omitempty" jsonschema:"words to search for, matched literally with English stemming; empty lists the most recent memories"`
+	Scope   string `json:"scope,omitempty" jsonschema:"exact memory scope filter, for example project or sessions"`
+	Since   string `json:"since,omitempty" jsonschema:"only memories created at or after this RFC3339 time or within this relative age (for example 90m, 36h or 7d)"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"maximum memories to return (1–50, default 20)"`
+	Compact bool   `json:"compact,omitempty" jsonschema:"progressive-disclosure mode: return a compact 120-char preview per memory to save tokens; use brain_get to read full text"`
 }
 
 // searchMemory is one ranked memory with its provenance.
 type searchMemory struct {
-	ID               string  `json:"id"`
-	Scope            string  `json:"scope"`
-	Content          string  `json:"content"`
-	ContentTruncated bool    `json:"content_truncated"`
-	Source           string  `json:"source"`
-	SessionID        string  `json:"session_id,omitempty"`
-	TurnID           string  `json:"turn_id,omitempty"`
-	CreatedAt        int64   `json:"created_at"`
-	Score            float64 `json:"score"`
+	ID               string   `json:"id"`
+	Scope            string   `json:"scope"`
+	Content          string   `json:"content"`
+	ContentTruncated bool     `json:"content_truncated"`
+	Source           string   `json:"source"`
+	SessionID        string   `json:"session_id,omitempty"`
+	TurnID           string   `json:"turn_id,omitempty"`
+	CreatedAt        int64    `json:"created_at"`
+	Score            float64  `json:"score"`
+	PoisonWarnings   []string `json:"poison_warnings,omitempty"`
 }
 
 type searchOutput struct {
@@ -100,7 +103,23 @@ func (s *Server) search(ctx context.Context, _ *mcp.CallToolRequest, in searchIn
 	}
 	out = searchOutput{Terms: terms, Since: since, Memories: []searchMemory{}}
 	for _, m := range results {
-		out.Memories = append(out.Memories, searchMemory{ID: m.ID, Scope: m.Scope, Content: m.Content, ContentTruncated: m.ContentTruncated, Source: m.Source, SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt, Score: m.Score})
+		warnings := redact.DetectInjection(m.Content)
+		content, truncated := m.Content, m.ContentTruncated
+		if in.Compact {
+			content, truncated = compactPreview(content, truncated, 120)
+		}
+		out.Memories = append(out.Memories, searchMemory{ID: m.ID, Scope: m.Scope, Content: content, ContentTruncated: truncated, Source: m.Source, SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt, Score: m.Score, PoisonWarnings: warnings})
 	}
 	return nil, out, nil
+}
+
+// compactPreview collapses whitespace and bounds a memory snippet to maxRunes
+// for progressive-disclosure index responses.
+func compactPreview(s string, alreadyTruncated bool, maxRunes int) (string, bool) {
+	collapsed := strings.Join(strings.Fields(s), " ")
+	runes := []rune(collapsed)
+	if len(runes) <= maxRunes {
+		return collapsed, alreadyTruncated
+	}
+	return string(runes[:maxRunes]) + "...", true
 }
