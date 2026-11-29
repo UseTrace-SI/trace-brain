@@ -196,7 +196,7 @@ func searchFilter(in SearchRequest) (string, []any) {
 		if in.ExcludeDocuments {
 			localSources = "('manual','mcp')"
 		}
-		filter += " AND (m.source IN " + localSources + " OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))"
+		filter += " AND (m.scope='global' OR m.source IN " + localSources + " OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))"
 		params = append(params, in.SourceDB)
 	}
 	return filter, params

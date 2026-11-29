@@ -120,6 +120,7 @@ func (s *Server) Run(ctx context.Context) error {
 type rememberInput struct {
 	Content string `json:"content" jsonschema:"text of the memory to save (1–65536 bytes; secrets are redacted before storage)"`
 	Scope   string `json:"scope,omitempty" jsonschema:"scope label for the memory, for example a module path; defaults to project"`
+	Global  bool   `json:"global,omitempty" jsonschema:"store the memory with global scope, not tied to the current repository"`
 }
 type rememberOutput struct {
 	ID string `json:"id"`
@@ -132,6 +133,9 @@ func (s *Server) remember(ctx context.Context, req *mcp.CallToolRequest, in reme
 		return nil, rememberOutput{}, fmt.Errorf("content required")
 	}
 	scope := in.Scope
+	if in.Global {
+		scope = "global"
+	}
 	if scope == "" {
 		scope = "project"
 	}

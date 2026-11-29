@@ -775,7 +775,7 @@ func ContextFacts(ctx context.Context, db queryer, words []string, limit int, no
 	if err != nil || !installed {
 		return []Fact{}, false, err
 	}
-	where := "f.scope='project' AND f.valid_from<=@at AND f.recorded_at<=@known AND (f.retracted_at IS NULL OR f.retracted_at>@known)"
+	where := "f.scope IN ('project','global') AND f.valid_from<=@at AND f.recorded_at<=@known AND (f.retracted_at IS NULL OR f.retracted_at>@known)"
 	args := []any{sql.Named("at", now), sql.Named("known", now)}
 	matches := []string{}
 	for i, word := range words {
@@ -791,7 +791,7 @@ func ContextFacts(ctx context.Context, db queryer, words []string, limit int, no
 		where += " AND (" + strings.Join(matches, " OR ") + ")"
 	}
 	if sourceDB != "" {
-		where += " AND (COALESCE(m.source,'') IN ('manual','mcp') OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=@source))"
+		where += " AND (COALESCE(m.scope,'')='global' OR COALESCE(m.source,'') IN ('manual','mcp') OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=@source))"
 		args = append(args, sql.Named("source", sourceDB))
 	}
 	rows, err := db.QueryContext(ctx, claimSelect(schema, where)+" WHERE effective_to IS NULL OR effective_to>@at ORDER BY recorded_at DESC,id LIMIT 201", args...)

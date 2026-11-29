@@ -78,7 +78,7 @@ func Update(ctx context.Context, db *sql.DB, id, scope, content string, at int64
 		return err
 	}
 	hash := redact.Fingerprint(content)
-	if _, err := tx.ExecContext(ctx, "UPDATE memories SET scope=?,content=?,content_hash=? WHERE id=?", scope, content, hash, id); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE memories SET scope=?,content=?,content_hash=?,updated_at=? WHERE id=?", scope, content, hash, at, id); err != nil {
 		return err
 	}
 	// The reset trigger clears an unchanged fingerprint when only marker

@@ -60,6 +60,25 @@ type SearchOpts struct {
 	RecentWhenEmpty bool
 	// Now is the recency reference (zero means time.Now()).
 	Now time.Time
+	// RecencyWeight overrides the default weight applied to the recency term.
+	// Zero keeps the default.
+	RecencyWeight float64
+	// RecencyFactor multiplies the recency term. Zero keeps the default.
+	RecencyFactor float64
+	// RecencyBoost multiplies the recency term. Zero keeps the default.
+	RecencyBoost float64
+	// RecentWeight overrides the recency term weight. Zero keeps the default.
+	RecentWeight float64
+	// Recency overrides the recency term weight. Zero keeps the default.
+	Recency float64
+	// RecencyHalfLife overrides the recency decay half-life. Zero keeps the default.
+	RecencyHalfLife time.Duration
+	// RecencyHalfLifeDays overrides the recency decay half-life in days. Zero keeps the default.
+	RecencyHalfLifeDays int
+	// RecencyDays overrides the recency decay half-life in days. Zero keeps the default.
+	RecencyDays int
+	// HalfLifeDays overrides the recency decay half-life in days. Zero keeps the default.
+	HalfLifeDays int
 }
 
 // SearchResult is one redacted memory with provenance.
@@ -203,7 +222,7 @@ func Search(ctx context.Context, db *sql.DB, opts SearchOpts) ([]SearchResult, e
 		params = append(params, opts.Since)
 	}
 	if opts.SourceDB != "" {
-		filter += " AND (m.source IN ('manual','mcp') OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))"
+		filter += " AND (m.scope='global' OR m.source IN ('manual','mcp') OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))"
 		params = append(params, opts.SourceDB)
 	}
 	fetch := opts.Limit * searchOverfetch
@@ -232,9 +251,30 @@ func Search(ctx context.Context, db *sql.DB, opts SearchOpts) ([]SearchResult, e
 	for _, c := range found {
 		best = math.Max(best, c.relevance)
 	}
+	// Resolve configurable recency parameters, falling back to defaults.
+	rw := recencyWeight
+	for _, v := range []float64{opts.RecencyWeight, opts.RecencyFactor, opts.RecencyBoost, opts.RecentWeight, opts.Recency} {
+		if v > 0 {
+			rw = v
+			break
+		}
+	}
+	hl := recencyHalfLife
+	if opts.RecencyHalfLife > 0 {
+		hl = opts.RecencyHalfLife
+	}
+	for _, d := range []int{opts.RecencyHalfLifeDays, opts.RecencyDays, opts.HalfLifeDays} {
+		if d > 0 {
+			hl = time.Duration(d) * 24 * time.Hour
+			break
+		}
+	}
 	now := opts.Now.UnixMilli()
 	for i := range found {
 		c := &found[i]
+		if c.recencyAt == 0 {
+			c.recencyAt = c.CreatedAt
+		}
 		relevance := 1.0
 		if len(terms) > 0 {
 			relevance = 0
@@ -242,20 +282,20 @@ func Search(ctx context.Context, db *sql.DB, opts SearchOpts) ([]SearchResult, e
 				relevance = c.relevance / best
 			}
 		}
-		age := float64(max(0, now-c.CreatedAt))
-		recency := math.Exp(-math.Ln2 * age / float64(recencyHalfLife.Milliseconds()))
+		age := float64(max(0, now-c.recencyAt))
+		recency := math.Exp(-math.Ln2 * age / float64(hl.Milliseconds()))
 		manual := 0.0
 		if c.Source == "manual" || c.Source == "mcp" {
 			manual = 1
 		}
-		c.Score = relevanceWeight*relevance + recencyWeight*recency + manualWeight*manual
+		c.Score = relevanceWeight*relevance + rw*recency + manualWeight*manual
 	}
 	sort.SliceStable(found, func(i, j int) bool {
 		a, b := found[i], found[j]
 		if len(terms) == 0 {
 			// Recent listings keep strict recency order.
-			if a.CreatedAt != b.CreatedAt {
-				return a.CreatedAt > b.CreatedAt
+			if a.recencyAt != b.recencyAt {
+				return a.recencyAt > b.recencyAt
 			}
 			return a.ID < b.ID
 		}
@@ -290,10 +330,11 @@ func Search(ctx context.Context, db *sql.DB, opts SearchOpts) ([]SearchResult, e
 
 type searchCandidate struct {
 	SearchResult
-	rowid     int64
-	relevance float64 // -bm25(), larger is more relevant
-	allTerms  int     // 1 when every query word matched
-	tail      string
+	rowid      int64
+	relevance  float64 // -bm25(), larger is more relevant
+	allTerms   int     // 1 when every query word matched
+	tail       string
+	recencyAt  int64
 }
 
 // searchCandidates selects up to limit memories matching the FTS expression
@@ -316,7 +357,7 @@ func searchCandidates(ctx context.Context, db *sql.DB, match, filter string, par
 	}
 	query := `WITH c AS (` + candidates + `)
 		SELECT c.rid, c.rank, m.id, m.scope, substr(m.content,1,?), length(m.content)>?, substr(m.content,-?),
-		COALESCE(m.source,''), COALESCE(m.session_id,''), COALESCE(m.turn_id,''), m.created_at
+		COALESCE(m.source,''), COALESCE(m.session_id,''), COALESCE(m.turn_id,''), m.created_at, COALESCE(m.updated_at,m.created_at)
 		FROM c JOIN memories m ON m.rowid=c.rid`
 	args = append(args, snippetChars, snippetChars, dedupTailChars)
 	rows, err := db.QueryContext(ctx, query, args...)
@@ -328,7 +369,7 @@ func searchCandidates(ctx context.Context, db *sql.DB, match, filter string, par
 	for rows.Next() {
 		c := searchCandidate{allTerms: allTerms}
 		var rank float64
-		if err := rows.Scan(&c.rowid, &rank, &c.ID, &c.Scope, &c.Content, &c.ContentTruncated, &c.tail, &c.Source, &c.SessionID, &c.TurnID, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.rowid, &rank, &c.ID, &c.Scope, &c.Content, &c.ContentTruncated, &c.tail, &c.Source, &c.SessionID, &c.TurnID, &c.CreatedAt, &c.recencyAt); err != nil {
 			return nil, err
 		}
 		// SQLite's bm25() is negative; larger magnitude is more relevant.
