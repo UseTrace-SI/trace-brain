@@ -2,14 +2,14 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"path/filepath"
 	"sort"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"time"
 
@@ -154,4 +154,3 @@ func patternsCmd() *cobra.Command {
 func normalizePatternText(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
 }
-

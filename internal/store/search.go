@@ -330,11 +330,11 @@ func Search(ctx context.Context, db *sql.DB, opts SearchOpts) ([]SearchResult, e
 
 type searchCandidate struct {
 	SearchResult
-	rowid      int64
-	relevance  float64 // -bm25(), larger is more relevant
-	allTerms   int     // 1 when every query word matched
-	tail       string
-	recencyAt  int64
+	rowid     int64
+	relevance float64 // -bm25(), larger is more relevant
+	allTerms  int     // 1 when every query word matched
+	tail      string
+	recencyAt int64
 }
 
 // searchCandidates selects up to limit memories matching the FTS expression

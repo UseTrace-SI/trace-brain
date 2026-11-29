@@ -322,10 +322,10 @@ func workspaceCmd() *cobra.Command {
 		}
 		return map[string]any{
 			"workspace": m.Name,
-			"query":    query,
-			"partial":  partial,
-			"sources":  sources,
-			"memories": items,
+			"query":     query,
+			"partial":   partial,
+			"sources":   sources,
+			"memories":  items,
 		}, nil
 	}
 
