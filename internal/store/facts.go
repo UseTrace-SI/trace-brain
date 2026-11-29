@@ -174,11 +174,11 @@ func AssertFact(ctx context.Context, db *sql.DB, input Fact, at int64) (Fact, er
 			return Fact{}, err
 		}
 		input.EvidenceCaptured = err == nil && validFactCapture(capturedContent, input.EvidenceHash, capturedAt, at)
-	if err := tx.Commit(); err != nil {
-		return Fact{}, err
-	}
-	DispatchEvent(ctx, db, "fact.asserted", map[string]any{"fact": input})
-	return input, nil
+		if err := tx.Commit(); err != nil {
+			return Fact{}, err
+		}
+		DispatchEvent(ctx, db, "fact.asserted", map[string]any{"fact": input})
+		return input, nil
 	}
 	if err != sql.ErrNoRows {
 		return Fact{}, err

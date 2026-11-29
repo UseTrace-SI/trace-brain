@@ -386,7 +386,6 @@ func migrateRefingerprint(tx *sql.Tx) error {
 	return backfillContentHashes(tx)
 }
 
-
 // migrateWebhooksPatterns creates webhook and pattern storage for older databases.
 func migrateWebhooksPatterns(tx *sql.Tx) error {
 	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS webhooks (

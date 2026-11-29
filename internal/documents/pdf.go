@@ -3,6 +3,7 @@ package documents
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 )
@@ -39,15 +40,25 @@ func PDF(ctx context.Context, data []byte) (string, error) {
 		return "", fmt.Errorf("closing temporary PDF failed")
 	}
 	cmd := exec.CommandContext(ctx, tool, "-layout", tmpName, "-")
-	output, err := cmd.Output()
+	pipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", fmt.Errorf("pdftotext failed: %w", err)
+		return "", fmt.Errorf("pdftotext pipe failed: %w", err)
 	}
-	text := string(output)
-	if len(text) > MaxTextBytes {
+	if err := cmd.Start(); err != nil {
+		return "", fmt.Errorf("pdftotext start failed: %w", err)
+	}
+	output, readErr := io.ReadAll(io.LimitReader(pipe, MaxTextBytes+1))
+	waitErr := cmd.Wait()
+	if readErr != nil {
+		return "", fmt.Errorf("pdftotext read failed: %w", readErr)
+	}
+	if waitErr != nil {
+		return "", fmt.Errorf("pdftotext failed: %w", waitErr)
+	}
+	if len(output) > MaxTextBytes {
 		return "", fmt.Errorf("PDF extracted text exceeds 128 KiB")
 	}
-	return text, nil
+	return string(output), nil
 }
 
 // HasPDFTool reports whether pdftotext is available on PATH.
@@ -55,4 +66,3 @@ func HasPDFTool() bool {
 	_, err := exec.LookPath("pdftotext")
 	return err == nil
 }
-
