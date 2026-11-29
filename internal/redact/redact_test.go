@@ -163,3 +163,33 @@ func TestDenseRedactionIsLinearAndComplete(t *testing.T) {
 		t.Fatal("dense redaction is not a fixed point")
 	}
 }
+
+func TestPrivateTagsAndSyncedProviderTokens(t *testing.T) {
+	// Assemble synthetic token shapes at runtime so GitHub push protection
+	// does not flag literal test fixtures in the repository history.
+	gitlabTok := "glpat" + "-" + strings.Repeat("a", 22)
+	sendgridKey := "SG" + "." + strings.Repeat("a", 22) + "." + strings.Repeat("b", 43)
+	shopifyTok := "shpat" + "_" + strings.Repeat("a", 32)
+	slackHook := "https://" + "hooks.slack.com/" + "services/" + "T00000000/" + "B00000000/" + strings.Repeat("X", 24)
+	for _, tc := range []struct {
+		name, input, secret, kind string
+	}{
+		{"private tag inline", "keep <private>secret note</private> end", "secret note", "private"},
+		{"private tag multiline", "a\n<PRIVATE>\nline1\nline2\n</PRIVATE>\nb", "line2", "private"},
+		{"gitlab token", "tok " + gitlabTok, gitlabTok, "gitlab-token"},
+		{"sendgrid key", "key " + sendgridKey, sendgridKey, "sendgrid-key"},
+		{"shopify token", "tok " + shopifyTok, shopifyTok, "shopify-token"},
+		{"slack webhook", "url " + slackHook, strings.Repeat("X", 24), "slack-webhook"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			redactor := Redactor{}
+			once := redactor.Text(tc.input)
+			if strings.Contains(once, tc.secret) || !strings.Contains(once, "⟨redacted:"+tc.kind+":") {
+				t.Fatalf("not redacted (%s): %q", tc.kind, once)
+			}
+			if twice := redactor.Text(once); twice != once {
+				t.Fatalf("redaction changed on second pass: %q -> %q", once, twice)
+			}
+		})
+	}
+}

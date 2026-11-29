@@ -207,7 +207,7 @@ func factsCmd() *cobra.Command {
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"forgotten": args[0], "local_only": true})
 	}}
 	factsListCmd(parent, &scope)
-	parent.AddCommand(assert, retract, query, graph, inspect, forget, factsExtractCmd())
+	parent.AddCommand(assert, retract, query, graph, inspect, forget, factsExtractCmd(), factsCheckStaleCmd(&scope))
 	return parent
 }
 
