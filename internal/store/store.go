@@ -66,7 +66,7 @@ func Open(path string) (*sql.DB, error) {
 
 // SchemaVersion is the PRAGMA user_version written by this binary. Databases
 // created before schema versioning report 0 and are upgraded in place.
-const SchemaVersion = 5
+const SchemaVersion = 6
 
 // migration upgrades a database from version-1 to version inside the single
 // IMMEDIATE transaction opened by migrate. Steps must be safe to apply to any
@@ -84,6 +84,7 @@ var migrations = []migration{
 	{3, "stored content fingerprints", migrateContentHash},
 	{4, "keyed-marker content fingerprints", migrateRefingerprint},
 	{5, "restore cleared content fingerprints", backfillContentHashes},
+	{6, "memory scope and updated_at columns", migrateMemoryColumns},
 }
 
 // ErrNewerSchema reports a database written by a newer release.
@@ -149,9 +150,27 @@ func migrate(db *sql.DB) error {
 // were created by older releases and lack later tables, and it prunes
 // revisions beyond the retained window once.
 func migrateBaseline(tx *sql.Tx) error {
+	// Older or hand-written databases may have a memories table that predates
+	// the scope column (or the updated_at column). Add them before the schema
+	// statements below reference them, so the migration stays idempotent.
+	var tableExists int
+	if err := tx.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='memories'").Scan(&tableExists); err == nil && tableExists > 0 {
+		var scopeExists int
+		if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('memories') WHERE name='scope'").Scan(&scopeExists); err == nil && scopeExists == 0 {
+			if _, err := tx.Exec("ALTER TABLE memories ADD COLUMN scope TEXT NOT NULL DEFAULT 'project'"); err != nil {
+				return err
+			}
+		}
+		var updatedExists int
+		if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('memories') WHERE name='updated_at'").Scan(&updatedExists); err == nil && updatedExists == 0 {
+			if _, err := tx.Exec("ALTER TABLE memories ADD COLUMN updated_at INTEGER"); err != nil {
+				return err
+			}
+		}
+	}
 	schema := fmt.Sprintf(`
 CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, scope TEXT NOT NULL, content TEXT NOT NULL,
-  source TEXT, session_id TEXT, turn_id TEXT, created_at INTEGER NOT NULL);
+  source TEXT, session_id TEXT, turn_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER);
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(content, content='memories', content_rowid='rowid');
 CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
   INSERT INTO memory_fts(rowid,content) VALUES(new.rowid,new.content);
@@ -357,4 +376,35 @@ func migrateRefingerprint(tx *sql.Tx) error {
 		return err
 	}
 	return backfillContentHashes(tx)
+}
+
+// migrateMemoryColumns ensures older databases gain the scope and updated_at
+// columns even when the memories table already existed without them. Scope
+// defaults to "project" for legacy rows; updated_at is backfilled from
+// created_at so recency ranking is stable after the upgrade.
+func migrateMemoryColumns(tx *sql.Tx) error {
+	var exists int
+	if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('memories') WHERE name='scope'").Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		if _, err := tx.Exec("ALTER TABLE memories ADD COLUMN scope TEXT NOT NULL DEFAULT 'project'"); err != nil {
+			return err
+		}
+	}
+	if err := tx.QueryRow("SELECT count(*) FROM pragma_table_info('memories') WHERE name='updated_at'").Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		if _, err := tx.Exec("ALTER TABLE memories ADD COLUMN updated_at INTEGER"); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("UPDATE memories SET scope='project' WHERE scope IS NULL"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE memories SET updated_at=created_at WHERE updated_at IS NULL"); err != nil {
+		return err
+	}
+	return nil
 }

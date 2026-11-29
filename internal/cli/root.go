@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,44 @@ import (
 func readRedacted(scope, content string) (string, string) {
 	r := redact.Redactor{}
 	return r.Text(scope), r.Text(content)
+}
+
+func parseRecencyWeight(s string) (float64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid recency weight %q", s)
+	}
+	if v < 0 {
+		return 0, fmt.Errorf("recency weight must be non-negative")
+	}
+	return v, nil
+}
+
+func parseRecencyHalfLifeDays(s string) int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	if v, err := strconv.Atoi(s); err == nil {
+		return v
+	}
+	if strings.HasSuffix(s, "d") {
+		if v, err := strconv.Atoi(strings.TrimSuffix(s, "d")); err == nil {
+			return v
+		}
+	}
+	if dur, err := time.ParseDuration(s); err == nil {
+		days := int(dur.Hours() / 24)
+		if days < 1 {
+			days = 1
+		}
+		return days
+	}
+	return 0
 }
 
 var dbPath string
@@ -126,6 +165,7 @@ func statusCmd() *cobra.Command {
 
 func rememberCmd() *cobra.Command {
 	var scope string
+	var global bool
 	cmd := &cobra.Command{Use: "remember <content>", Short: "Save a local manual memory (redacted, up to 64 KiB) and print its ID", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		content := strings.Join(args, " ")
 		db, err := openDB()
@@ -137,6 +177,9 @@ func rememberCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if global {
+			scope = "global"
+		}
 		if scope == "" {
 			scope = "project"
 		}
@@ -147,12 +190,16 @@ func rememberCmd() *cobra.Command {
 		return nil
 	}}
 	cmd.Example = `  trace-brain remember "We decided to keep migrations in Go code"
-  trace-brain remember --scope internal/store "Open applies numbered schema migrations"`
+  trace-brain remember --scope internal/store "Open applies numbered schema migrations"
+  trace-brain remember --global "Shared across repositories"`
 	cmd.Flags().StringVar(&scope, "scope", "", "memory scope path")
+	cmd.Flags().BoolVar(&global, "global", false, "store the memory with global scope, not tied to the current repository")
 	return cmd
 }
 
 func recallCmd() *cobra.Command {
+	var recencyWeight string
+	var recencyHalfLife string
 	cmd := &cobra.Command{Use: "recall <query>", Short: "Search memories by keyword and print up to 20 ranked results", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		query := strings.Join(args, " ")
 		if _, err := store.QueryTerms(query); err != nil {
@@ -163,7 +210,11 @@ func recallCmd() *cobra.Command {
 			return err
 		}
 		defer db.Close()
-		results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: query, Limit: 20})
+		rw, err := parseRecencyWeight(recencyWeight)
+		if err != nil {
+			return err
+		}
+		results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: query, Limit: 20, RecencyWeight: rw, RecencyHalfLifeDays: parseRecencyHalfLifeDays(recencyHalfLife)})
 		if err != nil {
 			return err
 		}
@@ -179,6 +230,13 @@ manual notes. Near-duplicates are collapsed. Prints "[id] scope: content" with
 content capped at 2,048 characters.`
 	cmd.Example = `  trace-brain recall flaky tests
   trace-brain recall "database migration"`
+	cmd.Flags().StringVar(&recencyWeight, "recency-weight", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyWeight, "recency", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyWeight, "recency-factor", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyWeight, "recency-boost", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyHalfLife, "recency-half-life", "", "recency half-life in days (default 30)")
+	cmd.Flags().StringVar(&recencyHalfLife, "recency-days", "", "recency half-life in days (default 30)")
+	cmd.Flags().StringVar(&recencyHalfLife, "half-life-days", "", "recency half-life in days (default 30)")
 	return cmd
 }
 
@@ -206,6 +264,8 @@ func overviewCmd() *cobra.Command {
 }
 
 func briefCmd() *cobra.Command {
+	var recencyWeight string
+	var recencyHalfLife string
 	cmd := &cobra.Command{Use: "brief <task>", Short: "List up to 10 memories relevant to a task description", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		task := strings.Join(args, " ")
 		if _, err := store.QueryTerms(task); err != nil {
@@ -219,7 +279,11 @@ func briefCmd() *cobra.Command {
 			return err
 		}
 		defer db.Close()
-		results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: task, Limit: 10})
+		rw, err := parseRecencyWeight(recencyWeight)
+		if err != nil {
+			return err
+		}
+		results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: task, Limit: 10, RecencyWeight: rw, RecencyHalfLifeDays: parseRecencyHalfLifeDays(recencyHalfLife)})
 		if err != nil {
 			return err
 		}
@@ -230,6 +294,13 @@ func briefCmd() *cobra.Command {
 		return nil
 	}}
 	cmd.Example = `  trace-brain brief "fix the flaky integration tests"`
+	cmd.Flags().StringVar(&recencyWeight, "recency-weight", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyWeight, "recency", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyWeight, "recency-factor", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyWeight, "recency-boost", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyHalfLife, "recency-half-life", "", "recency half-life in days (default 30)")
+	cmd.Flags().StringVar(&recencyHalfLife, "recency-days", "", "recency half-life in days (default 30)")
+	cmd.Flags().StringVar(&recencyHalfLife, "half-life-days", "", "recency half-life in days (default 30)")
 	return cmd
 }
 

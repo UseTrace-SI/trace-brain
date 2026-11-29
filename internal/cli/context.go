@@ -102,6 +102,8 @@ func contextCmd(factory modelFactory) *cobra.Command {
 	var query, source string
 	var limit, factLimit int
 	var semantic bool
+	var recencyWeight string
+	var recencyHalfLife string
 	options := learnedContextOptions{}
 	cmd := &cobra.Command{Use: "context", Short: "Read bounded memory context as protocol-1 JSON", SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if err := options.validate(cmd, query, limit, semantic); err != nil {
@@ -192,7 +194,7 @@ func contextCmd(factory modelFactory) *cobra.Command {
 				FROM memories m LEFT JOIN embeddings e ON e.memory_id=m.id WHERE 1=1`
 			var args []any
 			if source != "" {
-				q += ` AND (m.source IN ('manual','mcp') OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))`
+				q += ` AND (m.scope='global' OR m.source IN ('manual','mcp') OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))`
 				args = append(args, source)
 			}
 			rows, err := db.QueryContext(cmd.Context(), q, args...)
@@ -246,7 +248,11 @@ func contextCmd(factory modelFactory) *cobra.Command {
 				out.Memories = append(out.Memories, item)
 			}
 		} else {
-			results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: query, SourceDB: source, Limit: limit, RecentWhenEmpty: true})
+			rw, err := parseRecencyWeight(recencyWeight)
+			if err != nil {
+				return err
+			}
+			results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: query, SourceDB: source, Limit: limit, RecentWhenEmpty: true, RecencyWeight: rw, RecencyHalfLifeDays: parseRecencyHalfLifeDays(recencyHalfLife)})
 			if err != nil {
 				return err
 			}
@@ -274,5 +280,12 @@ func contextCmd(factory modelFactory) *cobra.Command {
 	cmd.Flags().StringVar(&options.scope, "learned-scope", "", "exact memory scope for learned context")
 	cmd.Flags().Float64Var(&options.minScore, "learned-min-score", -1, "minimum learned cosine score (-1–1)")
 	cmd.Flags().BoolVar(&options.documents, "learned-include-documents", false, "include explicitly ingested local documents in learned context")
+	cmd.Flags().StringVar(&recencyWeight, "recency-weight", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyWeight, "recency", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyWeight, "recency-factor", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyWeight, "recency-boost", "", "recency term weight (default 0.15)")
+	cmd.Flags().StringVar(&recencyHalfLife, "recency-half-life", "", "recency half-life in days (default 30)")
+	cmd.Flags().StringVar(&recencyHalfLife, "recency-days", "", "recency half-life in days (default 30)")
+	cmd.Flags().StringVar(&recencyHalfLife, "half-life-days", "", "recency half-life in days (default 30)")
 	return cmd
 }
