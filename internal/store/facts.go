@@ -174,7 +174,11 @@ func AssertFact(ctx context.Context, db *sql.DB, input Fact, at int64) (Fact, er
 			return Fact{}, err
 		}
 		input.EvidenceCaptured = err == nil && validFactCapture(capturedContent, input.EvidenceHash, capturedAt, at)
-		return input, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return Fact{}, err
+	}
+	DispatchEvent(ctx, db, "fact.asserted", map[string]any{"fact": input})
+	return input, nil
 	}
 	if err != sql.ErrNoRows {
 		return Fact{}, err
@@ -198,7 +202,11 @@ func AssertFact(ctx context.Context, db *sql.DB, input Fact, at int64) (Fact, er
 		return Fact{}, fmt.Errorf("capturing fact evidence: %w", err)
 	}
 	input.EvidenceCaptured = true
-	return input, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return Fact{}, err
+	}
+	DispatchEvent(ctx, db, "fact.asserted", map[string]any{"fact": input})
+	return input, nil
 }
 func RetractFact(ctx context.Context, db *sql.DB, id string, at int64) error {
 	if !factIDPattern.MatchString(id) || at < 0 {
@@ -215,6 +223,7 @@ func RetractFact(ctx context.Context, db *sql.DB, id string, at int64) error {
 	if count != 1 {
 		return fmt.Errorf("fact is unavailable at this recorded time")
 	}
+	DispatchEvent(ctx, db, "fact.retracted", map[string]any{"id": id, "at": at})
 	return nil
 }
 

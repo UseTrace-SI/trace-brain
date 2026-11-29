@@ -92,7 +92,11 @@ func Update(ctx context.Context, db *sql.DB, id, scope, content string, at int64
 	if _, err := tx.ExecContext(ctx, "INSERT INTO embeddings(memory_id,dim,vector) VALUES(?,?,?) ON CONFLICT(memory_id) DO UPDATE SET dim=excluded.dim,vector=excluded.vector", id, embed.Dim, embed.Encode(embed.Embed(content))); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	DispatchEvent(ctx, db, "memory.updated", map[string]any{"id": id, "scope": scope, "content": content, "updated_at": at})
+	return nil
 }
 
 // Forget deletes the content and all derivative local copies, including prior
@@ -117,7 +121,11 @@ func Forget(ctx context.Context, db *sql.DB, id string) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM memories WHERE id=?", id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	DispatchEvent(ctx, db, "memory.forgotten", map[string]any{"id": id})
+	return nil
 }
 
 func History(ctx context.Context, db *sql.DB, id string) ([]Revision, error) {

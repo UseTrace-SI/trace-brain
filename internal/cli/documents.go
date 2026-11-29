@@ -233,7 +233,7 @@ func collectDocuments(ctx context.Context, path string) ([]store.DocumentInput, 
 			return nil
 		}
 		switch strings.ToLower(filepath.Ext(path)) {
-		case ".md", ".markdown", ".txt", ".rst", ".docx":
+		case ".md", ".markdown", ".txt", ".rst", ".docx", ".pdf", ".xlsx", ".pptx":
 		default:
 			return nil
 		}
@@ -275,10 +275,28 @@ func collectDocuments(ctx context.Context, path string) ([]store.DocumentInput, 
 			return nil, excluded, err
 		}
 		before, statErr := file.Stat()
+		ext := strings.ToLower(filepath.Ext(path))
 		limit := 128 * 1024
-		isDOCX := strings.EqualFold(filepath.Ext(path), ".docx")
+		isDOCX := ext == ".docx"
+		isPDF := ext == ".pdf"
+		isXLSX := ext == ".xlsx"
+		isPPTX := ext == ".pptx"
 		if isDOCX {
 			limit = documents.MaxDOCXBytes
+		}
+		if isPDF {
+			limit = documents.MaxPDFBytes
+			if _, err := exec.LookPath("pdftotext"); err != nil {
+				excluded++
+				file.Close()
+				continue
+			}
+		}
+		if isXLSX {
+			limit = documents.MaxXLSXBytes
+		}
+		if isPPTX {
+			limit = documents.MaxPPTXBytes
 		}
 		data, readErr := io.ReadAll(io.LimitReader(file, int64(limit)+1))
 		after, lastErr := file.Stat()
@@ -300,6 +318,24 @@ func collectDocuments(ctx context.Context, path string) ([]store.DocumentInput, 
 				return nil, excluded, err
 			}
 			fingerprint.Write([]byte(documents.DOCXVersion + "\x00"))
+		} else if isPDF {
+			content, err = documents.PDF(ctx, data)
+			if err != nil {
+				return nil, excluded, err
+			}
+			fingerprint.Write([]byte(documents.PDFVersion + "\x00"))
+		} else if isXLSX {
+			content, err = documents.XLSX(ctx, data)
+			if err != nil {
+				return nil, excluded, err
+			}
+			fingerprint.Write([]byte(documents.XLSXVersion + "\x00"))
+		} else if isPPTX {
+			content, err = documents.PPTX(ctx, data)
+			if err != nil {
+				return nil, excluded, err
+			}
+			fingerprint.Write([]byte(documents.PPTXVersion + "\x00"))
 		} else if !utf8.Valid(data) || bytes.ContainsRune(data, 0) {
 			return nil, excluded, fmt.Errorf("documents must be UTF-8 text up to 128 KiB each")
 		}
@@ -394,6 +430,55 @@ func documentsCmd() *cobra.Command {
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
 	}}
 	forget.Flags().StringVar(&forgetRoot, "root", "", "recorded local source directory (may no longer exist)")
-	parent.AddCommand(sync, list, forget)
+
+	var ingestRoot, ingestScope string
+	var ingestPrune, ingestDryRun bool
+	ingest := &cobra.Command{Use: "ingest [root]", Args: cobra.MaximumNArgs(1), Short: "Ingest local text and office documents into the memory index", RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 1 && ingestRoot == "" {
+			ingestRoot = args[0]
+		}
+		if ingestRoot == "" {
+			ingestRoot = "docs"
+		}
+		canonical, err := documentRoot(ingestRoot)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+		defer cancel()
+		documents, excluded, err := collectDocuments(ctx, canonical)
+		if err != nil {
+			return err
+		}
+		if ingestDryRun {
+			paths := []string{}
+			for _, document := range documents {
+				paths = append(paths, document.Path)
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"files": paths, "excluded": excluded, "submitted": false, "database_changed": false, "prune_requested": ingestPrune})
+		}
+		db, err := openDB()
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		result, err := store.SyncDocuments(ctx, db, canonical, ingestScope, documents, ingestPrune, time.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"result": result, "excluded": excluded, "local_only": true, "source_files_changed": false})
+	}}
+	ingest.Flags().StringVar(&ingestRoot, "root", "", "explicit local source directory (default docs)")
+	ingest.Flags().StringVar(&ingestScope, "scope", "documents", "local memory scope")
+	ingest.Flags().BoolVar(&ingestPrune, "prune", false, "delete local derived records for missing/excluded source documents")
+	ingest.Flags().BoolVar(&ingestDryRun, "dry-run", false, "scan paths without reading or writing the memory database")
+	parent.AddCommand(sync, list, forget, ingest)
 	return parent
+}
+
+func docsCmd() *cobra.Command {
+	cmd := documentsCmd()
+	cmd.Use = "docs"
+	cmd.Short = "Alias of documents for document ingest and sync"
+	return cmd
 }
