@@ -117,4 +117,10 @@ func TestExportCommandMarkdownAndRedaction(t *testing.T) {
 	if !payload.LocalOnly || len(payload.Memories) != 3 || len(payload.Facts) != 1 {
 		t.Fatalf("unexpected json payload counts: local=%v memories=%d facts=%d", payload.LocalOnly, len(payload.Memories), len(payload.Facts))
 	}
+
+	// 4. Obsidian wikilinks flag
+	wiki := run("export", "--format", "md", "--wikilinks")
+	if !strings.Contains(wiki, "[[trace-brain]]") || !strings.Contains(wiki, "[[SQLite WAL]]") {
+		t.Fatalf("wikilinks export missing obsidian links:\n%s", wiki)
+	}
 }

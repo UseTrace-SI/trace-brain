@@ -127,7 +127,7 @@ func formatExportTime(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
 }
 
-func renderBrainMarkdown(p brainExportPayload) string {
+func renderBrainMarkdown(p brainExportPayload, wikilinks bool) string {
 	var b strings.Builder
 	b.WriteString("---\n")
 	b.WriteString("title: Trace Brain Knowledge Export\n")
@@ -160,12 +160,20 @@ func renderBrainMarkdown(p brainExportPayload) string {
 			s = strings.Join(strings.Fields(s), " ")
 			return strings.ReplaceAll(s, "|", `\|`)
 		}
+		wiki := func(s string) string {
+			c := cleanCell(s)
+			if !wikilinks || c == "" {
+				return c
+			}
+			safe := strings.NewReplacer("[", "", "]", "").Replace(c)
+			return "[[" + safe + "]]"
+		}
 		for _, f := range p.Facts {
 			fmt.Fprintf(&b, "| `%s` | %s | `%s` | %s | %s | %s | `%s` |\n",
 				strings.ReplaceAll(cleanCell(f.Scope), "`", "'"),
-				cleanCell(f.Subject),
+				wiki(f.Subject),
 				strings.ReplaceAll(cleanCell(f.Predicate), "`", "'"),
-				cleanCell(f.Object),
+				wiki(f.Object),
 				cleanCell(f.Origin),
 				formatExportTime(f.ValidFrom),
 				strings.ReplaceAll(cleanCell(f.EvidenceID), "`", "'"),
@@ -210,7 +218,7 @@ func renderBrainMarkdown(p brainExportPayload) string {
 
 func exportCmd() *cobra.Command {
 	var format, scope, out string
-	var includeStale bool
+	var includeStale, wikilinks bool
 	var limit int
 	cmd := &cobra.Command{
 		Use:   "export",
@@ -261,7 +269,7 @@ func exportCmd() *cobra.Command {
 				}
 				rendered = string(raw) + "\n"
 			} else {
-				rendered = renderBrainMarkdown(payload)
+				rendered = renderBrainMarkdown(payload, wikilinks)
 			}
 
 			if out == "" || out == "-" {
@@ -282,6 +290,7 @@ func exportCmd() *cobra.Command {
 	cmd.Flags().StringVar(&scope, "scope", "", "export only memories and facts in this scope (default: all scopes)")
 	cmd.Flags().StringVarP(&out, "out", "o", "", "output file path (stdout when omitted or -)")
 	cmd.Flags().BoolVar(&includeStale, "include-stale", false, "include facts whose source evidence content has changed")
+	cmd.Flags().BoolVar(&wikilinks, "wikilinks", false, "format fact subjects and objects as Obsidian [[wikilinks]]")
 	cmd.Flags().IntVar(&limit, "limit", 500, "maximum memories to export (1-5000)")
 	return cmd
 }
