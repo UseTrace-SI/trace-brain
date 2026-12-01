@@ -115,6 +115,7 @@ func newRootWithModelProvider(factory modelFactory) *cobra.Command {
 	root.AddCommand(mcpCmd(factory))
 	root.AddCommand(contextCmd(factory))
 	root.AddCommand(refreshCmd())
+	root.AddCommand(exportCmd())
 	return root
 }
 
