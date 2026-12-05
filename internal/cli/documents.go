@@ -232,12 +232,13 @@ func collectDocuments(ctx context.Context, path string) ([]store.DocumentInput, 
 		if entry.IsDir() {
 			return nil
 		}
-		switch strings.ToLower(filepath.Ext(path)) {
+		ext := strings.ToLower(filepath.Ext(path))
+		switch ext {
 		case ".md", ".markdown", ".txt", ".rst", ".docx", ".pdf", ".xlsx", ".pptx":
 		default:
 			return nil
 		}
-		if strings.EqualFold(filepath.Ext(path), ".docx") && strings.HasPrefix(filepath.Base(path), "~$") {
+		if (ext == ".docx" || ext == ".xlsx" || ext == ".pptx") && strings.HasPrefix(filepath.Base(path), "~$") {
 			excluded++
 			return nil
 		}

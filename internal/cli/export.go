@@ -28,16 +28,25 @@ type exportedMemory struct {
 }
 
 type brainExportPayload struct {
-	Protocol   int              `json:"protocol"`
-	ExportedAt string           `json:"exported_at"`
-	Scope      string           `json:"scope,omitempty"`
-	Memories   []exportedMemory `json:"memories"`
-	Facts      []store.Fact     `json:"facts"`
-	LocalOnly  bool             `json:"local_only"`
+	Protocol       int              `json:"protocol"`
+	ExportedAt     string           `json:"exported_at"`
+	Scope          string           `json:"scope,omitempty"`
+	Memories       []exportedMemory `json:"memories"`
+	Facts          []store.Fact     `json:"facts"`
+	FactsTruncated bool             `json:"facts_truncated"`
+	LocalOnly      bool             `json:"local_only"`
 }
 
 func loadExportedMemories(ctx context.Context, db *sql.DB, scope string, limit int) ([]exportedMemory, error) {
-	q := "SELECT id, scope, substr(content,1,65536), COALESCE(source,''), COALESCE(session_id,''), created_at, COALESCE(updated_at,0) FROM memories"
+	var hasUpdatedAt int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info('memories') WHERE name='updated_at'").Scan(&hasUpdatedAt); err != nil {
+		return nil, fmt.Errorf("checking memory columns: %w", err)
+	}
+	updatedExpr := "0"
+	if hasUpdatedAt > 0 {
+		updatedExpr = "COALESCE(updated_at,0)"
+	}
+	q := "SELECT id, scope, substr(content,1,65536), COALESCE(source,''), COALESCE(session_id,''), created_at, " + updatedExpr + " FROM memories"
 	var args []any
 	if scope != "" {
 		q += " WHERE scope=?"
@@ -70,7 +79,7 @@ func loadExportedMemories(ctx context.Context, db *sql.DB, scope string, limit i
 	return out, nil
 }
 
-func loadExportedFacts(ctx context.Context, db *sql.DB, scope string, includeStale bool, now int64) ([]store.Fact, error) {
+func loadExportedFacts(ctx context.Context, db *sql.DB, scope string, includeStale bool, now int64) ([]store.Fact, bool, error) {
 	scopes := []string{}
 	if scope != "" {
 		scopes = append(scopes, scope)
@@ -79,15 +88,15 @@ func loadExportedFacts(ctx context.Context, db *sql.DB, scope string, includeSta
 		if err != nil {
 			// Older DBs without facts table return error; fail gracefully only if table is absent.
 			if strings.Contains(err.Error(), "no such table") {
-				return []store.Fact{}, nil
+				return []store.Fact{}, false, nil
 			}
-			return nil, fmt.Errorf("listing fact scopes: %w", err)
+			return nil, false, fmt.Errorf("listing fact scopes: %w", err)
 		}
 		for rows.Next() {
 			var s string
 			if err := rows.Scan(&s); err != nil {
 				rows.Close()
-				return nil, err
+				return nil, false, err
 			}
 			if strings.TrimSpace(s) != "" {
 				scopes = append(scopes, s)
@@ -95,29 +104,24 @@ func loadExportedFacts(ctx context.Context, db *sql.DB, scope string, includeSta
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, false, err
 		}
 		rows.Close()
 	}
 
 	facts := []store.Fact{}
+	truncated := false
 	for _, sc := range scopes {
-		res, err := store.QueryFacts(ctx, db, store.FactQuery{
-			Scope:        sc,
-			At:           now,
-			KnownAt:      now,
-			Limit:        100,
-			IncludeStale: includeStale,
-			EvidenceMode: "current",
-		})
+		res, err := store.ExportFacts(ctx, db, sc, includeStale, now)
 		if err != nil {
-			return nil, fmt.Errorf("querying facts for scope %q: %w", sc, err)
+			return nil, false, fmt.Errorf("querying facts for scope %q: %w", sc, err)
 		}
+		truncated = truncated || res.Truncated
 		for _, f := range res.Facts {
 			facts = append(facts, readFact(f))
 		}
 	}
-	return facts, nil
+	return facts, truncated, nil
 }
 
 func formatExportTime(ms int64) string {
@@ -127,18 +131,43 @@ func formatExportTime(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
 }
 
+func writeBrainExport(path, content string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("creating export directory: %w", err)
+	}
+	file, err := os.CreateTemp(dir, ".brain-export-*")
+	if err != nil {
+		return fmt.Errorf("staging export: %w", err)
+	}
+	defer os.Remove(file.Name())
+	if _, err := io.WriteString(file, content); err != nil {
+		file.Close()
+		return fmt.Errorf("writing export: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("closing export: %w", err)
+	}
+	if err := os.Rename(file.Name(), path); err != nil {
+		return fmt.Errorf("publishing export: %w", err)
+	}
+	return nil
+}
+
 func renderBrainMarkdown(p brainExportPayload, wikilinks bool) string {
 	var b strings.Builder
 	b.WriteString("---\n")
 	b.WriteString("title: Trace Brain Knowledge Export\n")
 	fmt.Fprintf(&b, "exported_at: %s\n", p.ExportedAt)
 	if p.Scope != "" {
-		fmt.Fprintf(&b, "scope: %s\n", strings.ReplaceAll(p.Scope, "\n", " "))
+		cleanScope := strings.NewReplacer("\r", " ", "\n", " ").Replace(p.Scope)
+		fmt.Fprintf(&b, "scope: %q\n", cleanScope)
 	} else {
 		b.WriteString("scope: all\n")
 	}
 	fmt.Fprintf(&b, "memories: %d\n", len(p.Memories))
 	fmt.Fprintf(&b, "facts: %d\n", len(p.Facts))
+	fmt.Fprintf(&b, "facts_truncated: %t\n", p.FactsTruncated)
 	b.WriteString("redacted: true\n")
 	b.WriteString("---\n\n")
 
@@ -151,6 +180,9 @@ func renderBrainMarkdown(p brainExportPayload, wikilinks bool) string {
 
 	// Active temporal facts
 	b.WriteString("## Active Facts\n\n")
+	if p.FactsTruncated {
+		b.WriteString("Some active facts were omitted because the export reached its scan limit.\n\n")
+	}
 	if len(p.Facts) == 0 {
 		b.WriteString("_(no active facts)_\n\n")
 	} else {
@@ -248,17 +280,18 @@ func exportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			facts, err := loadExportedFacts(ctx, db, scope, includeStale, now.UnixMilli())
+			facts, factsTruncated, err := loadExportedFacts(ctx, db, scope, includeStale, now.UnixMilli())
 			if err != nil {
 				return err
 			}
 			payload := brainExportPayload{
-				Protocol:   1,
-				ExportedAt: now.Format(time.RFC3339),
-				Scope:      (redact.Redactor{}).Text(scope),
-				Memories:   memories,
-				Facts:      facts,
-				LocalOnly:  true,
+				Protocol:       1,
+				ExportedAt:     now.Format(time.RFC3339),
+				Scope:          (redact.Redactor{}).Text(scope),
+				Memories:       memories,
+				Facts:          facts,
+				FactsTruncated: factsTruncated,
+				LocalOnly:      true,
 			}
 
 			var rendered string
@@ -276,10 +309,7 @@ func exportCmd() *cobra.Command {
 				_, err = io.WriteString(cmd.OutOrStdout(), rendered)
 				return err
 			}
-			if err := os.MkdirAll(filepath.Dir(out), 0700); err != nil {
-				return err
-			}
-			if err := os.WriteFile(out, []byte(rendered), 0600); err != nil {
+			if err := writeBrainExport(out, rendered); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "exported %d memories and %d facts to %s\n", len(memories), len(facts), out)

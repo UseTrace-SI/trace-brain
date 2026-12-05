@@ -119,6 +119,41 @@ func TestRegressionLearnedContextScopesHistoryAndRequiresDocumentConsent(t *test
 	if err := db.QueryRow("SELECT count(*) FROM semantic_embeddings").Scan(&count); err != nil || count != 5 {
 		t.Fatal("context mutated learned cache", err)
 	}
+	for _, item := range []struct{ id, source, scope, text string }{
+		{"new-note", "manual", "project", "automobile checkout uses a queue"},
+		{"new-doc", "document", "documents", "automobile checkout allows reimbursement"},
+		{"foreign-note", "trace-import", "project", "automobile checkout has a foreign owner"},
+	} {
+		if err := store.Remember(context.Background(), db, item.id, item.scope, item.text, item.source, 100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec("INSERT INTO memory_imports VALUES(?,?,?,?,?,?)", sourceB, "trace-import", "turn", "foreign-note", "fingerprint", "foreign-note"); err != nil {
+		t.Fatal(err)
+	}
+	out = run("--query", "automobile checkout", "--learned-hybrid", "--learned-min-score", "0.8")
+	if out.Status != "ready" || out.Retrieval != "hybrid_local_ollama" || out.Learned.VectorStatus != "needs_embeddings" ||
+		len(out.Memories) != 1 || out.Memories[0].ID != "new-note" || out.Memories[0].KeywordRank != 1 ||
+		out.Memories[0].SemanticRank != 0 || out.Memories[0].CosineScore != nil {
+		t.Fatalf("hybrid did not recover the scoped keyword match: %+v", out)
+	}
+	out = run("--query", "automobile checkout", "--learned-hybrid", "--learned-include-documents", "--learned-scope", "documents")
+	if len(out.Memories) != 1 || out.Memories[0].ID != "new-doc" || !out.Learned.DocumentsIncluded {
+		t.Fatalf("wrong hybrid document scope: %+v", out)
+	}
+	modelDigest = strings.Repeat("a", 64)
+	out = run("--query", "automobile checkout", "--learned-hybrid", "--learned-min-score", "0.8")
+	var hasKeyword, hasVector bool
+	for _, item := range out.Memories {
+		hasKeyword = hasKeyword || item.ID == "new-note" && item.KeywordRank == 1
+		hasVector = hasVector || item.ID == "own-trace" && item.SemanticRank > 0 && item.CosineScore != nil
+		if item.ID == "foreign-trace" || item.ID == "foreign-note" || item.Source == "document" {
+			t.Fatalf("hybrid leaked content outside the selected sources: %+v", item)
+		}
+	}
+	if !hasKeyword || !hasVector || out.Learned.VectorStatus != "ready" {
+		t.Fatalf("missing one side of hybrid context: %+v", out.Memories)
+	}
 	command := newRootWithModelProvider(func(string) (modelProvider, error) { t.Fatal("ordinary context contacted model"); return nil, nil })
 	command.SetOut(&bytes.Buffer{})
 	command.SetErr(&bytes.Buffer{})
@@ -135,6 +170,8 @@ func TestRegressionLearnedContextMissingIndexAndInvalidInputNeverProbeOrCreateSt
 		missing bool
 	}{
 		{[]string{"--query", "car", "--learned-model", "test:1"}, true},
+		{[]string{"--query", "car", "--learned-model", "test:1", "--learned-hybrid"}, true},
+		{args: []string{"--query", "car", "--learned-hybrid"}},
 		{args: []string{"--query", "car", "--learned-endpoint", "http://127.0.0.1:11434"}},
 		{args: []string{"--query", "car", "--learned-model", "test:1", "--semantic"}},
 		{args: []string{"--query", "car", "--learned-model", "test:1", "--learned-endpoint", "https://example.com"}},

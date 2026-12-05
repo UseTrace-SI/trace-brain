@@ -125,6 +125,7 @@ func checkFactsAgainstGraph(ctx context.Context, memDB *sql.DB, graphDBPath, sco
 
 	report := staleCheckReport{GraphDB: absGraph, Items: []staleFactItem{}}
 	for _, f := range found.Facts {
+		f = readFact(f)
 		item := staleFactItem{
 			FactID:    f.ID,
 			Subject:   f.Subject,
@@ -142,6 +143,17 @@ func checkFactsAgainstGraph(ctx context.Context, memDB *sql.DB, graphDBPath, sco
 			files, err := lookupGraphSymbolFiles(ctx, gdb, f.Subject)
 			if err != nil {
 				return staleCheckReport{}, err
+			}
+			if f.Predicate == "defined_in" && strings.TrimSpace(f.Object) != "" {
+				obj := filepath.ToSlash(strings.TrimSpace(f.Object))
+				matched := []string{}
+				for _, file := range files {
+					norm := filepath.ToSlash(strings.TrimSpace(file))
+					if norm == obj || strings.HasSuffix(norm, "/"+strings.TrimPrefix(obj, "./")) {
+						matched = append(matched, file)
+					}
+				}
+				files = matched
 			}
 			if len(files) > 0 {
 				item.Status = "verified"

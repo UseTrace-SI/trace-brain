@@ -3,25 +3,37 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
+	"os"
+	"strings"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
 )
 
-// redactWebhook hides the HMAC secret in any CLI output.
-func redactWebhook(h store.Webhook) any {
-	shown := ""
-	if len(h.Secret) > 4 {
-		shown = h.Secret[:4] + "…"
+func redactWebhookURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return (redact.Redactor{}).Text(raw)
 	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return (redact.Redactor{}).Text(u.String())
+}
+
+// redactWebhook hides the HMAC secret and URL credentials in CLI output.
+func redactWebhook(h store.Webhook) any {
 	return struct {
 		ID        string `json:"id"`
 		URL       string `json:"url"`
 		Secret    string `json:"secret"`
 		CreatedAt int64  `json:"created_at"`
-	}{h.ID, h.URL, shown, h.CreatedAt}
+	}{h.ID, redactWebhookURL(h.URL), "[redacted]", h.CreatedAt}
 }
 
 func webhookCmd() *cobra.Command {
@@ -48,22 +60,20 @@ func webhookCmd() *cobra.Command {
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, Short: "List registered webhooks", RunE: func(cmd *cobra.Command, _ []string) error {
 		db, err := readMemoryDB()
 		if err != nil {
-			// Fall back to writable open so an empty/missing database still lists.
-			db2, err2 := openDB()
-			if err2 != nil {
-				return err
+			if errors.Is(err, os.ErrNotExist) {
+				return json.NewEncoder(cmd.OutOrStdout()).Encode([]any{})
 			}
-			db = db2
+			return err
 		}
 		defer db.Close()
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 		defer cancel()
 		hooks, err := store.ListWebhooks(ctx, db)
 		if err != nil {
+			if strings.Contains(err.Error(), "no such table") {
+				return json.NewEncoder(cmd.OutOrStdout()).Encode([]any{})
+			}
 			return err
-		}
-		if hooks == nil {
-			hooks = []store.Webhook{}
 		}
 		out := make([]any, 0, len(hooks))
 		for _, h := range hooks {
@@ -82,7 +92,7 @@ func webhookCmd() *cobra.Command {
 		if err := store.RemoveWebhook(ctx, db, args[0]); err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", args[0])
+		fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", redactWebhookURL(args[0]))
 		return nil
 	}}
 	parent.AddCommand(add, list, remove)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,14 @@ func TestExportCommandMarkdownAndRedaction(t *testing.T) {
 		EvidenceID: "mem-1",
 	}, now); err != nil {
 		t.Fatal(err)
+	}
+	for i := range 100 {
+		if _, err := store.AssertFact(context.Background(), db, store.Fact{
+			Scope: "project", Subject: "fixture", Predicate: "contains",
+			Object: fmt.Sprint(i), ValidFrom: now - 1000, EvidenceID: "mem-1",
+		}, now); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Simulate a legacy/externally written row containing a raw secret to verify
 	// read-time redaction is always enforced during export.
@@ -85,6 +94,9 @@ func TestExportCommandMarkdownAndRedaction(t *testing.T) {
 
 	// 2. Scope filter + file output (0600 permissions)
 	outFile := filepath.Join(t.TempDir(), "brain.md")
+	if err := os.WriteFile(outFile, []byte("old content"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	msg := run("export", "--format", "md", "--scope", "global", "--out", outFile)
 	if !strings.Contains(msg, outFile) {
 		t.Fatalf("unexpected message: %q", msg)
@@ -114,7 +126,7 @@ func TestExportCommandMarkdownAndRedaction(t *testing.T) {
 	if err := json.Unmarshal([]byte(jsonOut), &payload); err != nil {
 		t.Fatalf("invalid json: %v\n%s", err, jsonOut)
 	}
-	if !payload.LocalOnly || len(payload.Memories) != 3 || len(payload.Facts) != 1 {
+	if !payload.LocalOnly || payload.FactsTruncated || len(payload.Memories) != 3 || len(payload.Facts) != 101 {
 		t.Fatalf("unexpected json payload counts: local=%v memories=%d facts=%d", payload.LocalOnly, len(payload.Memories), len(payload.Facts))
 	}
 

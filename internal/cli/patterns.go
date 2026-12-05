@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -37,7 +38,7 @@ func patternsCmd() *cobra.Command {
 		if err != nil {
 			return fmt.Errorf("opening Trace source: %w", err)
 		}
-		u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+		u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
 		src, err := sql.Open("sqlite", u.String())
 		if err != nil {
 			return err
@@ -47,12 +48,13 @@ func patternsCmd() *cobra.Command {
 		ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 		defer cancel()
 
+		red := redact.Redactor{}
 		promptCounts := map[string]int{}
 		promptExample := map[string]string{}
 		sequenceCounts := map[string]int{}
 		sequenceExample := map[string]string{}
 
-		rows, err := src.QueryContext(ctx, "SELECT prompt, tool_calls FROM turns")
+		rows, err := src.QueryContext(ctx, "SELECT substr(prompt, 1, 8192), substr(tool_calls, 1, 8192) FROM turns LIMIT 10000")
 		if err != nil {
 			return err
 		}
@@ -62,15 +64,12 @@ func patternsCmd() *cobra.Command {
 				rows.Close()
 				return err
 			}
-			normalized := normalizePatternText(prompt.String)
+			redactedPrompt := red.Text(prompt.String)
+			normalized := normalizePatternText(redactedPrompt)
 			if normalized != "" {
 				promptCounts[normalized]++
 				if _, ok := promptExample[normalized]; !ok {
-					example := strings.TrimSpace(prompt.String)
-					if len(example) > 200 {
-						example = example[:200]
-					}
-					promptExample[normalized] = example
+					promptExample[normalized] = truncateRunes(strings.TrimSpace(redactedPrompt), 200)
 				}
 			}
 			names := []string{}
@@ -78,8 +77,8 @@ func patternsCmd() *cobra.Command {
 				var calls []toolCallSummary
 				if err := json.Unmarshal([]byte(toolCalls.String), &calls); err == nil {
 					for _, c := range calls {
-						if strings.TrimSpace(c.Name) != "" {
-							names = append(names, strings.TrimSpace(c.Name))
+						if trimmed := red.Text(strings.TrimSpace(c.Name)); trimmed != "" {
+							names = append(names, trimmed)
 						}
 					}
 				}
@@ -153,4 +152,18 @@ func patternsCmd() *cobra.Command {
 
 func normalizePatternText(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i]
+		}
+		count++
+	}
+	return s
 }

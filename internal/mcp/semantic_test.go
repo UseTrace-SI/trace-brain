@@ -193,6 +193,16 @@ func TestRegressionSemanticMCPIsOptInAndPinsProviderOverTransport(t *testing.T) 
 	if err := json.Unmarshal(encoded, &out); err != nil || out.Status != "needs_embeddings" || out.StaleVectors != 1 || len(out.Memories) != 0 {
 		t.Fatalf("stale memory escaped transport: %s %v", encoded, err)
 	}
+	res, err = client.CallTool(context.Background(), &mcp.CallToolParams{Name: "brain_semantic", Arguments: map[string]any{"query": "source changed", "hybrid": true}})
+	if err != nil || res.IsError {
+		t.Fatalf("hybrid call: %+v %v", res, err)
+	}
+	encoded, _ = json.Marshal(res.StructuredContent)
+	out = semantic.SearchResponse{}
+	if err := json.Unmarshal(encoded, &out); err != nil || out.Status != "keyword_only" || out.VectorStatus != "needs_embeddings" ||
+		len(out.Memories) != 1 || out.Memories[0].KeywordRank != 1 || out.Memories[0].SemanticRank != 0 {
+		t.Fatalf("hybrid transport reused a stale vector or lost its keyword hit: %s %v", encoded, err)
+	}
 }
 
 func TestRegressionSemanticMCPBoundsConcurrencyAndReleasesCancelledQueries(t *testing.T) {

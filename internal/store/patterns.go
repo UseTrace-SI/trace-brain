@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	"github.com/UseTrace-SI/trace-brain/internal/redact"
 )
 
 type Pattern struct {
@@ -48,11 +50,14 @@ func ListPatterns(ctx context.Context, db *sql.DB) ([]Pattern, error) {
 	}
 	defer rows.Close()
 	out := []Pattern{}
+	red := redact.Redactor{}
 	for rows.Next() {
 		var p Pattern
 		if err := rows.Scan(&p.ID, &p.Kind, &p.Pattern, &p.Count, &p.Example, &p.CreatedAt); err != nil {
 			return nil, err
 		}
+		p.Pattern = red.Text(p.Pattern)
+		p.Example = red.Text(p.Example)
 		out = append(out, p)
 	}
 	return out, rows.Err()

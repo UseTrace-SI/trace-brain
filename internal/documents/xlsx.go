@@ -7,6 +7,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"io/fs"
+	"math"
 	"sort"
 	"strings"
 )
@@ -16,22 +18,40 @@ const (
 	XLSXVersion  = "trace-xlsx-text-v1"
 )
 
+func indexOfficeParts(kind string, data []byte, maxBytes int) (map[string]*zip.File, error) {
+	if len(data) > maxBytes {
+		return nil, fmt.Errorf("%s package exceeds %d MiB", kind, maxBytes>>20)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || len(reader.File) > 256 {
+		return nil, fmt.Errorf("%s package is invalid or exceeds 256 entries", kind)
+	}
+	parts := map[string]*zip.File{}
+	seen := map[string]bool{}
+	var expanded uint64
+	for _, file := range reader.File {
+		name := strings.TrimSuffix(file.Name, "/")
+		if !validPart(name) || seen[strings.ToLower(name)] || file.Flags&1 != 0 || file.CompressedSize64 > uint64(len(data)) || (file.Method != zip.Store && file.Method != zip.Deflate) || (file.Mode().Type() != 0 && file.Mode().Type() != fs.ModeDir) {
+			return nil, fmt.Errorf("%s contains an invalid, duplicate, encrypted or non-regular entry", kind)
+		}
+		if file.UncompressedSize64 > 32<<20 || expanded > 32<<20-file.UncompressedSize64 {
+			return nil, fmt.Errorf("%s expanded package exceeds 32 MiB", kind)
+		}
+		expanded += file.UncompressedSize64
+		parts[name] = file
+		seen[strings.ToLower(name)] = true
+	}
+	return parts, nil
+}
+
 // XLSX extracts visible text from workbook sheets and shared strings.
 func XLSX(ctx context.Context, data []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if len(data) > MaxXLSXBytes {
-		return "", fmt.Errorf("XLSX package exceeds 16 MiB")
-	}
-	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	parts, err := indexOfficeParts("XLSX", data, MaxXLSXBytes)
 	if err != nil {
-		return "", fmt.Errorf("XLSX package is invalid")
-	}
-	parts := map[string]*zip.File{}
-	for _, file := range reader.File {
-		name := strings.TrimSuffix(file.Name, "/")
-		parts[name] = file
+		return "", err
 	}
 	shared := []string{}
 	if file, ok := parts["xl/sharedStrings.xml"]; ok {
@@ -55,15 +75,24 @@ func XLSX(ctx context.Context, data []byte) (string, error) {
 		if err != nil {
 			continue
 		}
-		text := extractSheetText(content, shared)
+		remaining := MaxTextBytes - builder.Len()
+		text, err := extractSheetText(ctx, content, shared, remaining)
+		if err != nil {
+			return "", err
+		}
 		if text == "" {
 			continue
+		}
+		if builder.Len() > 0 {
+			if builder.Len()+1 > MaxTextBytes {
+				return "", fmt.Errorf("XLSX extracted text exceeds 128 KiB")
+			}
+			builder.WriteByte('\n')
 		}
 		if builder.Len()+len(text) > MaxTextBytes {
 			return "", fmt.Errorf("XLSX extracted text exceeds 128 KiB")
 		}
 		builder.WriteString(text)
-		builder.WriteString("\n")
 	}
 	result := strings.TrimSpace(builder.String())
 	if len(result) > MaxTextBytes {
@@ -101,15 +130,38 @@ func parseSharedStrings(data []byte) []string {
 	return out
 }
 
-func extractSheetText(data []byte, shared []string) string {
+func extractSheetText(ctx context.Context, data []byte, shared []string, budget int) (string, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(data))
-	var rows []string
+	var out strings.Builder
 	var currentRow strings.Builder
 	var currentValue strings.Builder
 	inCell := false
 	cellType := ""
 	inValue := false
+	hasRow := false
+	flushRow := func() error {
+		if currentRow.Len() == 0 {
+			return nil
+		}
+		extra := currentRow.Len()
+		if hasRow {
+			extra++
+		}
+		if out.Len()+extra > budget {
+			return fmt.Errorf("XLSX extracted text exceeds 128 KiB")
+		}
+		if hasRow {
+			out.WriteByte('\n')
+		}
+		out.WriteString(currentRow.String())
+		hasRow = true
+		currentRow.Reset()
+		return nil
+	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		token, err := decoder.Token()
 		if err == io.EOF {
 			break
@@ -134,6 +186,9 @@ func extractSheetText(data []byte, shared []string) string {
 			}
 		case xml.CharData:
 			if inValue {
+				if cellType != "s" && currentValue.Len()+len(node) > budget {
+					return "", fmt.Errorf("XLSX extracted text exceeds 128 KiB")
+				}
 				currentValue.WriteString(string(node))
 			}
 		case xml.EndElement:
@@ -147,6 +202,13 @@ func extractSheetText(data []byte, shared []string) string {
 						value = shared[idx]
 					}
 				}
+				extra := len(value)
+				if currentRow.Len() > 0 {
+					extra++
+				}
+				if out.Len()+currentRow.Len()+extra > budget {
+					return "", fmt.Errorf("XLSX extracted text exceeds 128 KiB")
+				}
 				if currentRow.Len() > 0 {
 					currentRow.WriteString("\t")
 				}
@@ -154,28 +216,33 @@ func extractSheetText(data []byte, shared []string) string {
 				inCell = false
 			}
 			if node.Name.Local == "row" {
-				rows = append(rows, currentRow.String())
-				currentRow.Reset()
+				if err := flushRow(); err != nil {
+					return "", err
+				}
 			}
 		}
 	}
-	if currentRow.Len() > 0 {
-		rows = append(rows, currentRow.String())
+	if err := flushRow(); err != nil {
+		return "", err
 	}
-	return strings.Join(rows, "\n")
+	return out.String(), nil
 }
 
 func atoiSafe(value string) int {
 	value = strings.TrimSpace(value)
+	if value == "" {
+		return -1
+	}
 	n := 0
 	for _, r := range value {
 		if r < '0' || r > '9' {
 			return -1
 		}
-		n = n*10 + int(r-'0')
-	}
-	if value == "" {
-		return -1
+		digit := int(r - '0')
+		if n > (math.MaxInt-digit)/10 {
+			return -1
+		}
+		n = n*10 + digit
 	}
 	return n
 }

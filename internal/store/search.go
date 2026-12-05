@@ -49,6 +49,10 @@ type SearchOpts struct {
 	// SourceDB, when set, limits results to manual/MCP notes and memories
 	// imported from that canonical Trace database path.
 	SourceDB string
+	// IncludeLocalDocuments keeps explicitly local documents visible when
+	// filtering imported memories by SourceDB.
+	IncludeLocalDocuments bool
+	ExcludeDocuments      bool
 	// Since, when positive, excludes memories created before this Unix ms.
 	Since int64
 	// Limit is clamped to 1–MaxSearchLimit (0 selects DefaultSearchLimit).
@@ -92,6 +96,7 @@ type SearchResult struct {
 	CreatedAt        int64
 	Score            float64
 	ContentTruncated bool
+	MatchedAllTerms  bool `json:"-"`
 }
 
 // stopwords are dropped from queries: they match nearly every memory, so an
@@ -193,7 +198,7 @@ func anyTermQuery(terms []string) string {
 // it blends BM25 relevance (normalized over an overfetched candidate window)
 // with recency and a manual-note boost, removes near-duplicates and applies read-time
 // redaction to the returned scope and content.
-func Search(ctx context.Context, db *sql.DB, opts SearchOpts) ([]SearchResult, error) {
+func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResult, error) {
 	terms, err := QueryTerms(opts.Query)
 	if err != nil {
 		return nil, err
@@ -221,26 +226,33 @@ func Search(ctx context.Context, db *sql.DB, opts SearchOpts) ([]SearchResult, e
 		filter += " AND m.created_at>=?"
 		params = append(params, opts.Since)
 	}
+	if opts.ExcludeDocuments {
+		filter += " AND COALESCE(m.source,'')!='document'"
+	}
 	if opts.SourceDB != "" {
-		filter += " AND (m.scope='global' OR m.source IN ('manual','mcp') OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))"
+		localSources := "('manual','mcp')"
+		if opts.IncludeLocalDocuments && !opts.ExcludeDocuments {
+			localSources = "('manual','mcp','document')"
+		}
+		filter += " AND (m.scope='global' OR m.source IN " + localSources + " OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))"
 		params = append(params, opts.SourceDB)
 	}
 	fetch := opts.Limit * searchOverfetch
 	var found []searchCandidate
 	if len(terms) == 0 {
-		found, err = searchCandidates(ctx, db, "", filter, params, nil, fetch, 0, opts.SnippetChars)
+		found, err = searchCandidates(ctx, db, "", filter, params, nil, fetch, false, opts.SnippetChars)
 	} else {
 		// Memories containing every word form the first tier. Only when that
 		// tier cannot fill the window are any-word matches added, excluding
 		// the rows already selected, so the cost stays near one OR query.
-		found, err = searchCandidates(ctx, db, strings.Join(quoteTerms(terms), " "), filter, params, nil, fetch, 1, opts.SnippetChars)
+		found, err = searchCandidates(ctx, db, strings.Join(quoteTerms(terms), " "), filter, params, nil, fetch, true, opts.SnippetChars)
 		if err == nil && len(terms) > 1 && len(found) < fetch {
 			exclude := make([]any, len(found))
 			for i, c := range found {
 				exclude[i] = c.rowid
 			}
 			var partial []searchCandidate
-			partial, err = searchCandidates(ctx, db, anyTermQuery(terms), filter, params, exclude, fetch-len(found), 0, opts.SnippetChars)
+			partial, err = searchCandidates(ctx, db, anyTermQuery(terms), filter, params, exclude, fetch-len(found), false, opts.SnippetChars)
 			found = append(found, partial...)
 		}
 	}
@@ -299,8 +311,8 @@ func Search(ctx context.Context, db *sql.DB, opts SearchOpts) ([]SearchResult, e
 			}
 			return a.ID < b.ID
 		}
-		if a.allTerms != b.allTerms {
-			return a.allTerms > b.allTerms
+		if a.MatchedAllTerms != b.MatchedAllTerms {
+			return a.MatchedAllTerms
 		}
 		if a.Score != b.Score {
 			return a.Score > b.Score
@@ -332,7 +344,6 @@ type searchCandidate struct {
 	SearchResult
 	rowid     int64
 	relevance float64 // -bm25(), larger is more relevant
-	allTerms  int     // 1 when every query word matched
 	tail      string
 	recencyAt int64
 }
@@ -340,7 +351,36 @@ type searchCandidate struct {
 // searchCandidates selects up to limit memories matching the FTS expression
 // match (or the most recent ones when match is empty). Candidates are ranked
 // on index columns first; content is read only for the selected rows.
-func searchCandidates(ctx context.Context, db *sql.DB, match, filter string, params, exclude []any, limit, allTerms, snippetChars int) ([]searchCandidate, error) {
+type searchReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func hasUpdatedAtColumn(ctx context.Context, db searchReader) (bool, error) {
+	rows, err := db.QueryContext(ctx, "SELECT count(*) FROM pragma_table_info('memories') WHERE name='updated_at'")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var count int
+	if rows.Next() {
+		if err := rows.Scan(&count); err != nil {
+			return false, err
+		}
+	}
+	return count > 0, rows.Err()
+}
+
+func searchCandidates(ctx context.Context, db searchReader, match, filter string, params, exclude []any, limit int, matchedAllTerms bool, snippetChars int) ([]searchCandidate, error) {
+	hasUpdatedAt, err := hasUpdatedAtColumn(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	updatedExpr := "m.created_at"
+	orderExpr := "m.created_at DESC, m.id"
+	if hasUpdatedAt {
+		updatedExpr = "COALESCE(m.updated_at,m.created_at)"
+		orderExpr = "COALESCE(m.updated_at,m.created_at) DESC, m.id"
+	}
 	var candidates string
 	var args []any
 	if len(exclude) > 0 {
@@ -348,7 +388,7 @@ func searchCandidates(ctx context.Context, db *sql.DB, match, filter string, par
 		params = append(append([]any{}, params...), exclude...)
 	}
 	if match == "" {
-		candidates = `SELECT m.rowid AS rid, 0.0 AS rank FROM memories m WHERE 1=1` + filter + ` ORDER BY m.created_at DESC, m.id LIMIT ?`
+		candidates = `SELECT m.rowid AS rid, 0.0 AS rank FROM memories m WHERE 1=1` + filter + ` ORDER BY ` + orderExpr + ` LIMIT ?`
 		args = append(append(args, params...), limit)
 	} else {
 		candidates = `SELECT m.rowid AS rid, bm25(memory_fts) AS rank FROM memory_fts JOIN memories m ON m.rowid=memory_fts.rowid
@@ -357,7 +397,7 @@ func searchCandidates(ctx context.Context, db *sql.DB, match, filter string, par
 	}
 	query := `WITH c AS (` + candidates + `)
 		SELECT c.rid, c.rank, m.id, m.scope, substr(m.content,1,?), length(m.content)>?, substr(m.content,-?),
-		COALESCE(m.source,''), COALESCE(m.session_id,''), COALESCE(m.turn_id,''), m.created_at, COALESCE(m.updated_at,m.created_at)
+		COALESCE(m.source,''), COALESCE(m.session_id,''), COALESCE(m.turn_id,''), m.created_at, ` + updatedExpr + `
 		FROM c JOIN memories m ON m.rowid=c.rid`
 	args = append(args, snippetChars, snippetChars, dedupTailChars)
 	rows, err := db.QueryContext(ctx, query, args...)
@@ -367,7 +407,7 @@ func searchCandidates(ctx context.Context, db *sql.DB, match, filter string, par
 	defer rows.Close()
 	found := []searchCandidate{}
 	for rows.Next() {
-		c := searchCandidate{allTerms: allTerms}
+		c := searchCandidate{SearchResult: SearchResult{MatchedAllTerms: matchedAllTerms}}
 		var rank float64
 		if err := rows.Scan(&c.rowid, &rank, &c.ID, &c.Scope, &c.Content, &c.ContentTruncated, &c.tail, &c.Source, &c.SessionID, &c.TurnID, &c.CreatedAt, &c.recencyAt); err != nil {
 			return nil, err

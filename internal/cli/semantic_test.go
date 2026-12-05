@@ -100,6 +100,14 @@ func TestLearnedEmbeddingRetrievalTracksModelAndContentIdentity(t *testing.T) {
 	if err != nil || got["status"] != "needs_embeddings" || got["missing_vectors"] != float64(2) {
 		t.Fatalf("mixed model versions: %+v %v", got, err)
 	}
+	got, err = run("semantic", "background", "--hybrid")
+	if err != nil || got["ranking"] != "reciprocal_rank_fusion" || got["status"] != "keyword_only" {
+		t.Fatalf("wrong opt-in hybrid response: %+v %v", got, err)
+	}
+	matches := got["memories"].([]any)
+	if len(matches) != 1 || matches[0].(map[string]any)["id"] != "jobs" {
+		t.Fatalf("hybrid mode lost a keyword match without the current vector: %+v", got)
+	}
 }
 
 func TestEmbeddingModelChangesDuringInferenceDoNotCommitVectors(t *testing.T) {

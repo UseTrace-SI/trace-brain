@@ -39,11 +39,12 @@ type semanticInput struct {
 	Scope    string   `json:"scope,omitempty" jsonschema:"exact memory scope filter"`
 	Limit    int      `json:"limit,omitempty" jsonschema:"maximum memories (1–50, default 20)"`
 	MinScore *float64 `json:"min_score,omitempty" jsonschema:"minimum cosine similarity (-1 to 1); omit to rank all valid vectors"`
+	Hybrid   bool     `json:"hybrid,omitempty" jsonschema:"combine keyword and vector ranks, including keyword matches without an embedding"`
 }
 
 func (options *semanticOptions) handler(db *sql.DB) func(context.Context, *mcp.CallToolRequest, semanticInput) (*mcp.CallToolResult, semantic.SearchResponse, error) {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in semanticInput) (*mcp.CallToolResult, semantic.SearchResponse, error) {
-		request := semantic.SearchRequest{Query: in.Query, Scope: in.Scope, Model: options.model, Limit: in.Limit, MinScore: -1}
+		request := semantic.SearchRequest{Query: in.Query, Scope: in.Scope, Model: options.model, Limit: in.Limit, MinScore: -1, Hybrid: in.Hybrid}
 		if request.Limit == 0 {
 			request.Limit = 20
 		}

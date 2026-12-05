@@ -228,13 +228,26 @@ func RetractFact(ctx context.Context, db *sql.DB, id string, at int64) error {
 }
 
 func QueryFacts(ctx context.Context, db *sql.DB, input FactQuery) (FactResults, error) {
+	return queryFacts(ctx, db, input, 100)
+}
+
+// ExportFacts uses the same temporal and evidence checks as a normal query,
+// with a larger result budget. Truncated still covers all scan limits.
+func ExportFacts(ctx context.Context, db *sql.DB, scope string, includeStale bool, now int64) (FactResults, error) {
+	const maxExportFacts = 1000
+	return queryFacts(ctx, db, FactQuery{
+		Scope: scope, At: now, KnownAt: now, Limit: maxExportFacts, IncludeStale: includeStale,
+	}, maxExportFacts)
+}
+
+func queryFacts(ctx context.Context, db *sql.DB, input FactQuery, maxLimit int) (FactResults, error) {
 	result := FactResults{Facts: []Fact{}}
 	mode, err := FactEvidenceMode(input.EvidenceMode)
 	if err != nil {
 		return result, err
 	}
 	result.EvidenceMode = mode
-	if input.At < 0 || input.KnownAt < 0 || input.Limit < 1 || input.Limit > 100 {
+	if input.At < 0 || input.KnownAt < 0 || input.Limit < 1 || input.Limit > maxLimit {
 		return result, fmt.Errorf("invalid fact query time or limit")
 	}
 	scope, err := factText(input.Scope, 1024)
