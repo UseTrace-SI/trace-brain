@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/UseTrace-SI/trace-brain/internal/store"
+	"github.com/UseTrace-SI/trace-brain/internal/workspace"
 )
 
 func TestWorkspaceRetrievalIsExplicitScopedBoundedAndReadOnly(t *testing.T) {
@@ -55,5 +57,46 @@ func TestWorkspaceRetrievalIsExplicitScopedBoundedAndReadOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Fatal("retrieval created a missing database")
+	}
+}
+
+func TestWorkspaceRanksCompleteMatchesAcrossDatabases(t *testing.T) {
+	older := filepath.Join(t.TempDir(), "client.db")
+	newer := filepath.Join(t.TempDir(), "api.db")
+	write := func(path string, notes map[string]string, at int64) {
+		t.Helper()
+		db, err := store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for id, note := range notes {
+			if err := store.Remember(context.Background(), db, id, "project", note, "manual", at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(older, map[string]string{
+		"retry-deadline": "backoff obeys the retry deadline",
+		// The matched term can fall outside the returned snippet.
+		"retry-once": "backoff timer " + strings.Repeat("n ", 1200) + " retry happens once",
+	}, 1)
+	write(newer, map[string]string{"unrelated-backoff": "backoff metrics dashboard"}, 1000)
+	for _, databases := range [][]string{{older, newer}, {newer, older}} {
+		cmd := newRoot()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"workspace", "query", "backoff retry", "--scope", "project", "--limit", "2",
+			"--databases", databases[0], "--databases", databases[1]})
+		var report workspace.Response
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Partial || len(report.Memories) != 2 ||
+			report.Memories[0].ID != "retry-deadline" || !report.Memories[0].MatchedAllTerms ||
+			report.Memories[1].ID != "retry-once" || !report.Memories[1].MatchedAllTerms ||
+			!report.Memories[1].ContentTruncated || strings.Contains(report.Memories[1].Content, "retry") {
+			t.Fatalf("a newer partial hit displaced a complete match: %v %+v", err, report)
+		}
 	}
 }

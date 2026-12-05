@@ -13,7 +13,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/UseTrace-SI/trace-brain/internal/embed"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 )
 
@@ -29,19 +28,23 @@ type SearchRequest struct {
 	Query, Scope, Model string
 	SourceDB            string
 	ExcludeDocuments    bool
+	Hybrid              bool
 	Limit               int
 	MinScore            float64
 }
 type SearchMemory struct {
-	ID               string  `json:"id"`
-	Scope            string  `json:"scope"`
-	Content          string  `json:"content"`
-	Source           string  `json:"source"`
-	SessionID        string  `json:"session_id,omitempty"`
-	TurnID           string  `json:"turn_id,omitempty"`
-	CreatedAt        int64   `json:"created_at"`
-	Score            float64 `json:"score"`
-	ContentTruncated bool    `json:"content_truncated"`
+	ID               string   `json:"id"`
+	Scope            string   `json:"scope"`
+	Content          string   `json:"content"`
+	Source           string   `json:"source"`
+	SessionID        string   `json:"session_id,omitempty"`
+	TurnID           string   `json:"turn_id,omitempty"`
+	CreatedAt        int64    `json:"created_at"`
+	Score            float64  `json:"score"`
+	KeywordRank      int      `json:"keyword_rank,omitempty"`
+	SemanticRank     int      `json:"semantic_rank,omitempty"`
+	CosineScore      *float64 `json:"cosine_score,omitempty"`
+	ContentTruncated bool     `json:"content_truncated"`
 }
 type SearchResponse struct {
 	Protocol        int    `json:"protocol"`
@@ -51,6 +54,8 @@ type SearchResponse struct {
 	StaleVectors    int    `json:"stale_vectors"`
 	MissingVectors  int    `json:"missing_vectors"`
 	IndexedMemories int    `json:"indexed_memories"`
+	Ranking         string `json:"ranking,omitempty"`
+	VectorStatus    string `json:"vector_status,omitempty"`
 	// SkippedMalformed counts top-ranked memories left out because their
 	// provenance exceeds output bounds or contains protected text.
 	SkippedMalformed int            `json:"skipped_malformed"`
@@ -104,19 +109,6 @@ func contentHash(content, version string) string {
 func ContentHash(content string) string {
 	return redact.Fingerprint(content)
 }
-func validVector(vector []float32) bool {
-	if len(vector) == 0 || len(vector) > 8192 {
-		return false
-	}
-	var norm float64
-	for _, value := range vector {
-		if math.IsNaN(float64(value)) || math.IsInf(float64(value), 0) {
-			return false
-		}
-		norm += float64(value) * float64(value)
-	}
-	return norm > 0
-}
 func snippet(content string) (string, bool) {
 	content = (redact.Redactor{}).Text(content)
 	if len(content) <= 2048 {
@@ -135,6 +127,7 @@ type scoredCandidate struct {
 	id        string
 	createdAt int64
 	score     float64
+	hash      string
 }
 
 type candidateRow struct {
@@ -142,17 +135,23 @@ type candidateRow struct {
 	content, hash string
 }
 
+type searchReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 // candidateDetails reads provenance, content and the current vector
 // fingerprint for one batch of ranked candidates.
-func candidateDetails(ctx context.Context, db *sql.DB, identity []any, batch []scoredCandidate) (map[int64]candidateRow, error) {
+func candidateDetails(ctx context.Context, db searchReader, identity []any, batch []scoredCandidate, in SearchRequest) (map[int64]candidateRow, error) {
 	args := append([]any{}, identity...)
 	for _, c := range batch {
 		args = append(args, c.rowid)
 	}
+	filter, selected := searchFilter(in)
 	rows, err := db.QueryContext(ctx, `SELECT m.rowid,substr(m.id,1,257),substr(m.scope,1,257),substr(COALESCE(m.source,''),1,257),substr(COALESCE(m.session_id,''),1,257),substr(COALESCE(m.turn_id,''),1,257),m.created_at,
 		substr(CAST(m.content AS BLOB),1,65537),COALESCE(e.content_hash,'')
 		FROM memories m LEFT JOIN semantic_embeddings e ON e.memory_id=m.id AND e.endpoint=? AND e.model=? AND e.digest=?
-		WHERE m.rowid IN (`+strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")+`)`, args...)
+		WHERE m.rowid IN (`+strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")+`)`+filter, append(args, selected...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +222,11 @@ func Search(ctx context.Context, db *sql.DB, provider Provider, in SearchRequest
 	if err != nil {
 		return out, err
 	}
-	if len(vectors) != 1 || !validVector(vectors[0]) {
+	if len(vectors) != 1 {
+		return out, fmt.Errorf("model returned an invalid query embedding")
+	}
+	scorer, ok := newCachedVectorScorer(vectors[0])
+	if !ok {
 		return out, fmt.Errorf("model returned an invalid query embedding")
 	}
 	current, err := provider.Digest(ctx, in.Model)
@@ -233,6 +236,29 @@ func Search(ctx context.Context, db *sql.DB, provider Provider, in SearchRequest
 	if current != digest {
 		return out, fmt.Errorf("model digest changed while embedding the query")
 	}
+	identity := []any{provider.Origin(), in.Model, digest}
+	if in.Hybrid {
+		// Start the shared snapshot after inference. Both rankings see the
+		// same current content and vector identities, even with concurrent writes.
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return out, err
+		}
+		defer tx.Rollback()
+		out, err = searchHybrid(ctx, tx, in, out, identity, scorer)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		out, err = searchVectors(ctx, db, in, out, identity, scorer)
+		if err != nil {
+			return out, err
+		}
+	}
+	return capSearchResponse(ctx, out)
+}
+
+func searchVectors(ctx context.Context, db searchReader, in SearchRequest, out SearchResponse, identity []any, scorer cachedVectorScorer) (SearchResponse, error) {
 	var exists int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='semantic_embeddings'").Scan(&exists); err != nil {
 		return out, err
@@ -261,7 +287,6 @@ func Search(ctx context.Context, db *sql.DB, provider Provider, in SearchRequest
 	if hashColumn > 0 {
 		memoryHash = "m.content_hash"
 	}
-	identity := []any{provider.Origin(), in.Model, digest}
 	query := `SELECT m.rowid,substr(m.id,1,257),m.created_at,` + memoryHash + `,COALESCE(e.content_hash,''),COALESCE(e.dim,0),
 		CASE WHEN ` + memoryHash + ` IS NULL THEN substr(CAST(m.content AS BLOB),1,65537) END,
 		CASE WHEN ` + memoryHash + ` IS NULL OR ` + memoryHash + `=e.content_hash THEN substr(e.vector,1,32769) END
@@ -282,34 +307,35 @@ func Search(ctx context.Context, db *sql.DB, provider Provider, in SearchRequest
 		}
 		var c scoredCandidate
 		var stored sql.NullString
-		var hash string
 		var dim int
-		var content, encoded []byte
-		if err := rows.Scan(&c.rowid, &c.id, &c.createdAt, &stored, &hash, &dim, &content, &encoded); err != nil {
+		// Neither blob escapes this iteration. Scan can borrow the driver's
+		// buffers until Next instead of copying them into owned byte slices.
+		var content, encoded sql.RawBytes
+		if err := rows.Scan(&c.rowid, &c.id, &c.createdAt, &stored, &c.hash, &dim, &content, &encoded); err != nil {
 			return out, err
 		}
-		if hash == "" {
+		if c.hash == "" {
 			out.MissingVectors++
 			continue
 		}
-		if stored.Valid && stored.String != hash {
+		if stored.Valid && stored.String != c.hash {
 			out.StaleVectors++
 			continue
 		}
-		if !stored.Valid && (len(content) > 65536 || !utf8.Valid(content) || hash != ContentHash(string(content))) {
+		if !stored.Valid && (len(content) > 65536 || !utf8.Valid(content) || c.hash != ContentHash(string(content))) {
 			out.StaleVectors++
 			continue
 		}
-		if dim != len(vectors[0]) || len(encoded) != dim*4 {
+		if dim != len(scorer.query) {
 			out.StaleVectors++
 			continue
 		}
-		vector := embed.Decode(encoded, dim)
-		if !validVector(vector) {
+		score, ok := scorer.score(encoded)
+		if !ok {
 			out.StaleVectors++
 			continue
 		}
-		c.score = math.Max(-1, math.Min(1, embed.Cosine(vectors[0], vector)))
+		c.score = score
 		out.IndexedMemories++
 		if c.score >= in.MinScore {
 			candidates = append(candidates, c)
@@ -337,7 +363,7 @@ func Search(ctx context.Context, db *sql.DB, provider Provider, in SearchRequest
 		end := min(len(candidates), start+in.Limit-len(out.Memories)+8)
 		batch := candidates[start:end]
 		start = end
-		details, err := candidateDetails(ctx, db, identity, batch)
+		details, err := candidateDetails(ctx, db, identity, batch, in)
 		if err != nil {
 			return out, err
 		}
@@ -346,7 +372,7 @@ func Search(ctx context.Context, db *sql.DB, provider Provider, in SearchRequest
 				break
 			}
 			row, ok := details[c.rowid]
-			if !ok || row.hash == "" || len(row.content) > 65536 || !utf8.ValidString(row.content) || row.hash != ContentHash(row.content) {
+			if !ok || row.ID != c.id || row.hash != c.hash || len(row.content) > 65536 || !utf8.ValidString(row.content) || row.hash != ContentHash(row.content) {
 				// Changed or removed since the scan, or a stored fingerprint
 				// that no longer matches (for example after a redaction
 				// algorithm change).
@@ -370,6 +396,10 @@ func Search(ctx context.Context, db *sql.DB, provider Provider, in SearchRequest
 	if out.IndexedMemories > 0 {
 		out.Status = "ready"
 	}
+	return out, ctx.Err()
+}
+
+func capSearchResponse(ctx context.Context, out SearchResponse) (SearchResponse, error) {
 	for {
 		encoded, err := json.Marshal(out)
 		if err != nil {
@@ -379,7 +409,7 @@ func Search(ctx context.Context, db *sql.DB, provider Provider, in SearchRequest
 			break
 		}
 		if len(out.Memories) == 0 {
-			return out, fmt.Errorf("semantic result metadata exceeds 64 KiB")
+			return out, fmt.Errorf("search result metadata exceeds 64 KiB")
 		}
 		out.ResultTruncated = true
 		out.Memories = out.Memories[:len(out.Memories)-1]

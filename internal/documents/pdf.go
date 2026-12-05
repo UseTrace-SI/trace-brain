@@ -48,15 +48,20 @@ func PDF(ctx context.Context, data []byte) (string, error) {
 		return "", fmt.Errorf("pdftotext start failed: %w", err)
 	}
 	output, readErr := io.ReadAll(io.LimitReader(pipe, MaxTextBytes+1))
+	if len(output) > MaxTextBytes {
+		_ = pipe.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+		return "", fmt.Errorf("PDF extracted text exceeds 128 KiB")
+	}
 	waitErr := cmd.Wait()
 	if readErr != nil {
 		return "", fmt.Errorf("pdftotext read failed: %w", readErr)
 	}
 	if waitErr != nil {
 		return "", fmt.Errorf("pdftotext failed: %w", waitErr)
-	}
-	if len(output) > MaxTextBytes {
-		return "", fmt.Errorf("PDF extracted text exceeds 128 KiB")
 	}
 	return string(output), nil
 }

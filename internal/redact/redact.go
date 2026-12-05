@@ -46,7 +46,7 @@ var patternHints = map[string][]string{
 	"private":             {"</"},
 	"private-key":         {"PRIVATE KEY-----", "PGP PRIVATE KEY BLOCK-----"},
 	"aws-key":             {"AKIA", "ASIA"},
-	"aws-secret":          {"SECRET", "secret"},
+	"aws-secret":          {"secret"},
 	"google-api-key":      {"AIza"},
 	"gitlab-token":        {"glpat-", "glptt-", "gldt-", "glrt-", "glcbt-", "glft-", "glsoat-"},
 	"huggingface-token":   {"hf_"},
@@ -65,8 +65,15 @@ var patternHints = map[string][]string{
 	"jwt":                 {"eyJ"},
 	"api-key":             {"sk-"},
 	"url-password":        {"://"},
-	"authorization":       {"uthorization", "UTHORIZATION"},
-	"bearer-token":        {"earer", "EARER"},
+	"authorization":       {"authorization"},
+	"bearer-token":        {"bearer"},
+}
+
+var caseInsensitiveHints = map[string]bool{
+	"private":       true,
+	"aws-secret":    true,
+	"authorization": true,
+	"bearer-token":  true,
 }
 
 // The optional quote after the name also covers quoted JSON/YAML keys such as
@@ -82,10 +89,20 @@ func (r Redactor) Text(s string) string {
 	if s == "" {
 		return s
 	}
+	lower := ""
+	lowered := false
 	for _, p := range patterns {
 		possible := false
+		haystack := s
+		if caseInsensitiveHints[p.kind] {
+			if !lowered {
+				lower = strings.ToLower(s)
+				lowered = true
+			}
+			haystack = lower
+		}
 		for _, hint := range patternHints[p.kind] {
-			if strings.Contains(s, hint) {
+			if strings.Contains(haystack, hint) {
 				possible = true
 				break
 			}
@@ -93,7 +110,11 @@ func (r Redactor) Text(s string) string {
 		if !possible {
 			continue
 		}
-		s = p.rx.ReplaceAllStringFunc(s, func(v string) string { return marker(p.kind, v) })
+		replaced := p.rx.ReplaceAllStringFunc(s, func(v string) string { return marker(p.kind, v) })
+		if replaced != s {
+			s = replaced
+			lowered = false
+		}
 	}
 	context := hasKeyContext(s)
 	if context {

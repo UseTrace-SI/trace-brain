@@ -155,8 +155,9 @@ func semanticCmd(factory modelFactory) *cobra.Command {
 	var model, endpoint, scope string
 	var limit int
 	var minScore float64
+	var hybrid bool
 	cmd := &cobra.Command{Use: "semantic <query>", Short: "Search learned vectors using an explicitly selected local Ollama model", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		in := semantic.SearchRequest{Query: strings.Join(args, " "), Scope: scope, Model: model, Limit: limit, MinScore: minScore}
+		in := semantic.SearchRequest{Query: strings.Join(args, " "), Scope: scope, Model: model, Limit: limit, MinScore: minScore, Hybrid: hybrid}
 		if err := semantic.ValidateSearch(in); err != nil {
 			return err
 		}
@@ -183,5 +184,6 @@ func semanticCmd(factory modelFactory) *cobra.Command {
 	cmd.Flags().StringVar(&scope, "scope", "", "exact memory scope filter")
 	cmd.Flags().IntVar(&limit, "limit", 20, "maximum returned memories (1–50)")
 	cmd.Flags().Float64Var(&minScore, "min-score", -1, "optional cosine similarity threshold (-1–1); default ranks all valid vectors")
+	cmd.Flags().BoolVar(&hybrid, "hybrid", false, "combine keyword and vector ranks, including matching memories without a current embedding")
 	return cmd
 }

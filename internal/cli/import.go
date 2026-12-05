@@ -29,7 +29,7 @@ func importTrace(ctx context.Context, out io.Writer, path, agentCmd string, extr
 	if err != nil {
 		return fmt.Errorf("opening Trace source: %w", err)
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
 	src, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return err

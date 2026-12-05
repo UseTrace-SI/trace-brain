@@ -73,11 +73,20 @@ func BenchmarkLearnedSearch20k(b *testing.B) {
 	}
 	provider := &benchProvider{vector: random()}
 	request := SearchRequest{Query: "deploy", Model: "test:1", Limit: 20, MinScore: -1}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		out, err := Search(ctx, db, provider, request)
-		if err != nil || len(out.Memories) != 20 {
-			b.Fatal(out.Status, err)
-		}
+	for _, mode := range []struct {
+		name   string
+		hybrid bool
+	}{{"vector", false}, {"hybrid", true}} {
+		b.Run(mode.name, func(b *testing.B) {
+			in := request
+			in.Hybrid = mode.hybrid
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				out, err := Search(ctx, db, provider, in)
+				if err != nil || len(out.Memories) != 20 {
+					b.Fatal(out.Status, err)
+				}
+			}
+		})
 	}
 }

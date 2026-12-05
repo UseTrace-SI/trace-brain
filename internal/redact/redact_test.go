@@ -193,3 +193,13 @@ func TestPrivateTagsAndSyncedProviderTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestTitleCaseSecretHintsAreRedacted(t *testing.T) {
+	r := Redactor{}
+	secret := "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+	in := "Secret Access Key: " + secret + "\nAuthorization: Bearer " + strings.Repeat("a", 24)
+	out := r.Text(in)
+	if strings.Contains(out, secret) || strings.Contains(out, strings.Repeat("a", 24)) {
+		t.Fatalf("title-case secret/bearer bypassed redaction: %q", out)
+	}
+}

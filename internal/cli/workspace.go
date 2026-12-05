@@ -7,11 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
+	"github.com/UseTrace-SI/trace-brain/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -31,83 +32,17 @@ func workspaceCmd() *cobra.Command {
 	var limit int
 	var scope string
 	query := &cobra.Command{Use: "query <words>", Short: "Federate bounded keyword retrieval across local databases", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		if len(paths) == 0 || len(paths) > 16 {
-			return fmt.Errorf("select 1–16 --databases paths")
-		}
-		if limit < 1 || limit > 50 {
-			return fmt.Errorf("limit must be 1–50")
-		}
-		text := strings.Join(args, " ")
-		if _, err := store.QueryTerms(text); err != nil {
+		sources, err := workspace.LocalSources(paths)
+		if err != nil {
 			return err
 		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 		defer cancel()
-		items := []workspaceMemory{}
-		sources := []workspaceSource{}
-		seen := map[string]bool{}
-		for _, path := range paths {
-			if len(path) > 4096 {
-				return fmt.Errorf("database path exceeds 4096 bytes")
-			}
-			path, err := filepath.Abs(path)
-			if err != nil {
-				return err
-			}
-			if canonical, e := filepath.EvalSymlinks(path); e == nil {
-				path = canonical
-			}
-			if seen[path] {
-				continue
-			}
-			seen[path] = true
-			source := workspaceSource{Database: path, Status: "ready"}
-			db, err := openReadOnlyMemory(path)
-			if err != nil {
-				source.Status = "unavailable"
-				sources = append(sources, source)
-				continue
-			}
-			results, err := store.Search(ctx, db, store.SearchOpts{Query: text, Scope: scope, Limit: limit})
-			db.Close()
-			ranked := []workspaceMemory{}
-			for _, m := range results {
-				item := memoryItem{ID: m.ID, Scope: m.Scope, Content: m.Content, Source: m.Source, SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt}
-				ranked = append(ranked, workspaceMemory{Database: path, Rank: len(ranked) + 1, memoryItem: item})
-			}
-			if err != nil {
-				source.Status = "unavailable"
-			} else {
-				items = append(items, ranked...)
-			}
-			sources = append(sources, source)
-		}
-		if err := ctx.Err(); err != nil {
+		report, err := workspace.Search(ctx, sources, strings.Join(args, " "), scope, limit)
+		if err != nil {
 			return err
 		}
-		// BM25 magnitudes from different corpora are not comparable. Use each
-		// source's rank, with deterministic recency/database/ID ties.
-		sort.Slice(items, func(i, j int) bool {
-			a, b := items[i], items[j]
-			if a.Rank != b.Rank {
-				return a.Rank < b.Rank
-			}
-			if a.CreatedAt != b.CreatedAt {
-				return a.CreatedAt > b.CreatedAt
-			}
-			if a.Database != b.Database {
-				return a.Database < b.Database
-			}
-			return a.ID < b.ID
-		})
-		if len(items) > limit {
-			items = items[:limit]
-		}
-		partial := false
-		for _, source := range sources {
-			partial = partial || source.Status != "ready"
-		}
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"protocol": 1, "ranking": "source_rank_then_recency", "partial": partial, "sources": sources, "memories": items})
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(report)
 	}}
 	query.Flags().StringSliceVar(&paths, "databases", nil, "explicit memory database paths (repeatable or comma-separated)")
 	query.Flags().IntVar(&limit, "limit", 20, "maximum combined memories (1–50)")
@@ -120,18 +55,20 @@ func workspaceCmd() *cobra.Command {
 		Members   []string `json:"members"`
 		CreatedAt int64    `json:"created_at"`
 	}
-	manifestPath := func(name string) (string, error) {
+	manifestPath := func(name string, createDir bool) (string, error) {
 		if name == "" || strings.ContainsAny(name, "/\\") || name == "." || name == ".." {
 			return "", fmt.Errorf("invalid workspace name")
 		}
 		dir := filepath.Join(".trace-brain", "workspaces")
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return "", err
+		if createDir {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				return "", err
+			}
 		}
 		return filepath.Join(dir, name+".json"), nil
 	}
 	loadManifest := func(name string) (workspaceManifest, string, error) {
-		path, err := manifestPath(name)
+		path, err := manifestPath(name, false)
 		if err != nil {
 			return workspaceManifest{}, "", err
 		}
@@ -149,7 +86,7 @@ func workspaceCmd() *cobra.Command {
 		return m, path, nil
 	}
 	saveManifest := func(m workspaceManifest) (string, error) {
-		path, err := manifestPath(m.Name)
+		path, err := manifestPath(m.Name, true)
 		if err != nil {
 			return "", err
 		}
@@ -272,19 +209,20 @@ func workspaceCmd() *cobra.Command {
 	root.AddCommand(refresh)
 
 	// inspect subcommands
-	runMemberSearch := func(name, query string) (map[string]any, error) {
+	runMemberSearch := func(parentCtx context.Context, name, query string) (map[string]any, error) {
 		m, _, err := loadManifest(name)
 		if err != nil {
 			return nil, err
 		}
-		terms := []string{}
-		if strings.TrimSpace(query) != "" {
-			t, err := store.QueryTerms(query)
-			if err != nil {
-				return nil, err
-			}
-			terms = t
+		if len(m.Members) > 16 {
+			return nil, fmt.Errorf("workspace exceeds 16 member limit")
 		}
+		if _, err := store.QueryTerms(query); err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
+		defer cancel()
+		red := redact.Redactor{}
 		items := []workspaceMemory{}
 		sources := []workspaceSource{}
 		seen := map[string]bool{}
@@ -301,19 +239,29 @@ func workspaceCmd() *cobra.Command {
 				sources = append(sources, source)
 				continue
 			}
-			results, err := store.Search(context.Background(), db, store.SearchOpts{Query: query, Limit: 20})
+			results, err := store.Search(ctx, db, store.SearchOpts{Query: query, Limit: 20})
 			db.Close()
 			if err != nil {
 				source.Status = "unavailable"
 			} else {
 				for _, r := range results {
-					item := memoryItem{ID: r.ID, Scope: r.Scope, Content: r.Content, Source: r.Source, SessionID: r.SessionID, TurnID: r.TurnID, CreatedAt: r.CreatedAt}
+					if len(items) >= 20 {
+						break
+					}
+					item := memoryItem{
+						ID:        red.Text(r.ID),
+						Scope:     red.Text(r.Scope),
+						Content:   red.Text(r.Content),
+						Source:    red.Text(r.Source),
+						SessionID: red.Text(r.SessionID),
+						TurnID:    red.Text(r.TurnID),
+						CreatedAt: r.CreatedAt,
+					}
 					items = append(items, workspaceMemory{Database: dbPathMember, Rank: len(items) + 1, memoryItem: item})
 				}
 			}
 			sources = append(sources, source)
 		}
-		_ = terms
 		partial := false
 		for _, s := range sources {
 			if s.Status != "ready" {
@@ -322,7 +270,7 @@ func workspaceCmd() *cobra.Command {
 		}
 		return map[string]any{
 			"workspace": m.Name,
-			"query":     query,
+			"query":     red.Text(query),
 			"partial":   partial,
 			"sources":   sources,
 			"memories":  items,
@@ -336,7 +284,7 @@ func workspaceCmd() *cobra.Command {
 			name := args[0]
 			query := strings.Join(args[1:], " ")
 			if k == "query" || k == "context" {
-				report, err := runMemberSearch(name, query)
+				report, err := runMemberSearch(cmd.Context(), name, query)
 				if err != nil {
 					return err
 				}
@@ -348,13 +296,19 @@ func workspaceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			report, err := runMemberSearch(name, query)
+			if len(m.Members) > 16 {
+				return fmt.Errorf("workspace exceeds 16 member limit")
+			}
+			report, err := runMemberSearch(cmd.Context(), name, query)
 			if err != nil {
 				return err
 			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
+			defer cancel()
 			facts := []store.Fact{}
 			sources := []workspaceSource{}
 			seen := map[string]bool{}
+			partial, _ := report["partial"].(bool)
 			for _, member := range m.Members {
 				dbPathMember := memberBrainDB(member)
 				if seen[dbPathMember] {
@@ -365,6 +319,7 @@ func workspaceCmd() *cobra.Command {
 				db, err := openReadOnlyMemory(dbPathMember)
 				if err != nil {
 					source.Status = "unavailable"
+					partial = true
 					sources = append(sources, source)
 					continue
 				}
@@ -374,21 +329,25 @@ func workspaceCmd() *cobra.Command {
 				opts.KnownAt = opts.At
 				opts.Limit = 50
 				opts.Entity = query
-				res, err := store.QueryFacts(context.Background(), db, opts)
+				res, err := store.QueryFacts(ctx, db, opts)
 				db.Close()
 				if err != nil {
 					source.Status = "unavailable"
+					partial = true
 				} else {
 					for i := range res.Facts {
-						res.Facts[i] = readFact(res.Facts[i])
+						if len(facts) >= 50 {
+							break
+						}
+						facts = append(facts, readFact(res.Facts[i]))
 					}
-					facts = append(facts, res.Facts...)
 				}
 				sources = append(sources, source)
 			}
 			report["kind"] = k
 			report["facts"] = facts
 			report["sources"] = sources
+			report["partial"] = partial
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(report)
 		}}
 		inspect.AddCommand(sub)

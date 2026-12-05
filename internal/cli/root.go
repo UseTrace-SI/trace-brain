@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -31,7 +32,7 @@ func parseRecencyWeight(s string) (float64, error) {
 		return 0, nil
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, fmt.Errorf("invalid recency weight %q", s)
 	}
 	if v < 0 {
@@ -40,27 +41,36 @@ func parseRecencyWeight(s string) (float64, error) {
 	return v, nil
 }
 
-func parseRecencyHalfLifeDays(s string) int {
+func parseRecencyHalfLifeDays(s string) (int, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return 0
+		return 0, nil
 	}
 	if v, err := strconv.Atoi(s); err == nil {
-		return v
+		if v <= 0 {
+			return 0, fmt.Errorf("recency half-life must be positive")
+		}
+		return v, nil
 	}
 	if strings.HasSuffix(s, "d") {
 		if v, err := strconv.Atoi(strings.TrimSuffix(s, "d")); err == nil {
-			return v
+			if v <= 0 {
+				return 0, fmt.Errorf("recency half-life must be positive")
+			}
+			return v, nil
 		}
 	}
 	if dur, err := time.ParseDuration(s); err == nil {
+		if dur <= 0 {
+			return 0, fmt.Errorf("recency half-life must be positive")
+		}
 		days := int(dur.Hours() / 24)
 		if days < 1 {
 			days = 1
 		}
-		return days
+		return days, nil
 	}
-	return 0
+	return 0, fmt.Errorf("invalid recency half-life %q", s)
 }
 
 var dbPath string
@@ -218,7 +228,11 @@ func recallCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: query, Limit: 20, RecencyWeight: rw, RecencyHalfLifeDays: parseRecencyHalfLifeDays(recencyHalfLife)})
+		hlDays, err := parseRecencyHalfLifeDays(recencyHalfLife)
+		if err != nil {
+			return err
+		}
+		results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: query, Limit: 20, RecencyWeight: rw, RecencyHalfLifeDays: hlDays})
 		if err != nil {
 			return err
 		}
@@ -261,7 +275,9 @@ func overviewCmd() *cobra.Command {
 		defer db.Close()
 		fmt.Fprintln(cmd.OutOrStdout(), "Trace Brain overview")
 		var n int
-		db.QueryRow("SELECT COUNT(*) FROM memories").Scan(&n)
+		if err := db.QueryRow("SELECT COUNT(*) FROM memories").Scan(&n); err != nil {
+			return err
+		}
 		fmt.Fprintf(cmd.OutOrStdout(), "  memories: %d\n", n)
 		return nil
 	}}
@@ -287,7 +303,11 @@ func briefCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: task, Limit: 10, RecencyWeight: rw, RecencyHalfLifeDays: parseRecencyHalfLifeDays(recencyHalfLife)})
+		hlDays, err := parseRecencyHalfLifeDays(recencyHalfLife)
+		if err != nil {
+			return err
+		}
+		results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: task, Limit: 10, RecencyWeight: rw, RecencyHalfLifeDays: hlDays})
 		if err != nil {
 			return err
 		}
@@ -331,20 +351,24 @@ func dashCmd() *cobra.Command {
 		defer db.Close()
 		fmt.Fprintln(cmd.OutOrStdout(), "=== trace-brain dashboard ===")
 		var n int
-		db.QueryRow("SELECT COUNT(*) FROM memories").Scan(&n)
-		fmt.Fprintf(cmd.OutOrStdout(), "memories: %d\n", n)
-		rows, _ := db.Query("SELECT id, scope, content FROM memories ORDER BY created_at DESC LIMIT 10")
-		if rows != nil {
-			defer rows.Close()
-			for rows.Next() {
-				var id, scope, content string
-				if err := rows.Scan(&id, &scope, &content); err == nil {
-					scope, content = readRedacted(scope, content)
-					fmt.Fprintf(cmd.OutOrStdout(), "  [%s] %s: %s\n", id, scope, content)
-				}
-			}
+		if err := db.QueryRow("SELECT COUNT(*) FROM memories").Scan(&n); err != nil {
+			return err
 		}
-		return nil
+		fmt.Fprintf(cmd.OutOrStdout(), "memories: %d\n", n)
+		rows, err := db.Query("SELECT id, scope, substr(content, 1, 2048) FROM memories ORDER BY created_at DESC LIMIT 10")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, scope, content string
+			if err := rows.Scan(&id, &scope, &content); err != nil {
+				return err
+			}
+			scope, content = readRedacted(scope, content)
+			fmt.Fprintf(cmd.OutOrStdout(), "  [%s] %s: %s\n", id, scope, content)
+		}
+		return rows.Err()
 	}}
 }
 

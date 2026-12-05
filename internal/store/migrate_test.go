@@ -294,3 +294,22 @@ func TestMigrationRestoresClearedFingerprints(t *testing.T) {
 		t.Fatalf("cleared fingerprints not restored: %d %v", missing, err)
 	}
 }
+
+func TestReadOnlySearchWorksOnPreV6FixtureWithoutUpdatedAt(t *testing.T) {
+	path := copyFixture(t)
+	db, err := OpenReadOnly(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("PRAGMA user_version"); err != nil {
+		t.Fatal(err)
+	}
+	results, err := Search(context.Background(), db, SearchOpts{RecentWhenEmpty: true, Limit: 10})
+	if err != nil {
+		t.Fatalf("read-only Search on pre-v6 DB failed: %v", err)
+	}
+	if len(results) == 0 {
+		t.Fatalf("expected results from pre-v6 fixture")
+	}
+}

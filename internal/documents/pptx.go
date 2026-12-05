@@ -1,11 +1,11 @@
 package documents
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/xml"
 	"fmt"
-	"regexp"
+	"io"
 	"sort"
 	"strings"
 )
@@ -15,23 +15,17 @@ const (
 	PPTXVersion  = "trace-pptx-text-v1"
 )
 
-var pptTextRe = regexp.MustCompile(`(?s)<a:t[^>]*>(.*?)</a:t>`)
-
 // PPTX extracts text from slide XML parts.
 func PPTX(ctx context.Context, data []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if len(data) > MaxPPTXBytes {
-		return "", fmt.Errorf("PPTX package exceeds 16 MiB")
-	}
-	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	parts, err := indexOfficeParts("PPTX", data, MaxPPTXBytes)
 	if err != nil {
-		return "", fmt.Errorf("PPTX package is invalid")
+		return "", err
 	}
 	slideNames := []string{}
-	for _, file := range reader.File {
-		name := strings.TrimSuffix(file.Name, "/")
+	for name := range parts {
 		if strings.HasPrefix(name, "ppt/slides/slide") && strings.HasSuffix(name, ".xml") {
 			slideNames = append(slideNames, name)
 		}
@@ -39,31 +33,30 @@ func PPTX(ctx context.Context, data []byte) (string, error) {
 	sort.Strings(slideNames)
 	var builder strings.Builder
 	for _, name := range slideNames {
-		file := findZipFile(reader, name)
-		if file == nil {
-			continue
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
-		content, err := readPart(file, 4<<20)
+		content, err := readPart(parts[name], 4<<20)
 		if err != nil {
 			continue
 		}
-		matches := pptTextRe.FindAllStringSubmatch(string(content), -1)
-		slideText := []string{}
-		for _, match := range matches {
-			text := strings.TrimSpace(match[1])
-			if text != "" {
-				slideText = append(slideText, text)
-			}
+		text, err := extractSlideText(ctx, content, MaxTextBytes-builder.Len())
+		if err != nil {
+			return "", err
 		}
-		if len(slideText) == 0 {
+		if text == "" {
 			continue
 		}
-		text := strings.Join(slideText, "\n")
+		if builder.Len() > 0 {
+			if builder.Len()+1 > MaxTextBytes {
+				return "", fmt.Errorf("PPTX extracted text exceeds 128 KiB")
+			}
+			builder.WriteByte('\n')
+		}
 		if builder.Len()+len(text) > MaxTextBytes {
 			return "", fmt.Errorf("PPTX extracted text exceeds 128 KiB")
 		}
 		builder.WriteString(text)
-		builder.WriteString("\n")
 	}
 	result := strings.TrimSpace(builder.String())
 	if len(result) > MaxTextBytes {
@@ -72,11 +65,72 @@ func PPTX(ctx context.Context, data []byte) (string, error) {
 	return result, nil
 }
 
-func findZipFile(reader *zip.Reader, name string) *zip.File {
-	for _, file := range reader.File {
-		if strings.TrimSuffix(file.Name, "/") == name {
-			return file
+func extractSlideText(ctx context.Context, data []byte, budget int) (string, error) {
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	var out strings.Builder
+	var current strings.Builder
+	depth := 0
+	inText := false
+	hasLine := false
+	flush := func() error {
+		trimmed := strings.TrimSpace(current.String())
+		current.Reset()
+		if trimmed == "" {
+			return nil
+		}
+		extra := len(trimmed)
+		if hasLine {
+			extra++
+		}
+		if out.Len()+extra > budget {
+			return fmt.Errorf("PPTX extracted text exceeds 128 KiB")
+		}
+		if hasLine {
+			out.WriteByte('\n')
+		}
+		out.WriteString(trimmed)
+		hasLine = true
+		return nil
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("PPTX XML is malformed")
+		}
+		switch node := token.(type) {
+		case xml.StartElement:
+			depth++
+			if depth > 128 {
+				return "", fmt.Errorf("PPTX XML exceeds depth budget")
+			}
+			if node.Name.Local == "t" {
+				inText = true
+				current.Reset()
+			}
+		case xml.CharData:
+			if inText {
+				if out.Len()+current.Len()+len(node) > budget {
+					return "", fmt.Errorf("PPTX extracted text exceeds 128 KiB")
+				}
+				current.Write(node)
+			}
+		case xml.EndElement:
+			if node.Name.Local == "t" && inText {
+				inText = false
+				if err := flush(); err != nil {
+					return "", err
+				}
+			}
+			if depth > 0 {
+				depth--
+			}
 		}
 	}
-	return nil
+	return out.String(), nil
 }

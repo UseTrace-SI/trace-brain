@@ -95,6 +95,9 @@ type memoryItem struct {
 	TurnID           string   `json:"turn_id,omitempty"`
 	CreatedAt        int64    `json:"created_at"`
 	Score            *float64 `json:"score,omitempty"`
+	KeywordRank      int      `json:"keyword_rank,omitempty"`
+	SemanticRank     int      `json:"semantic_rank,omitempty"`
+	CosineScore      *float64 `json:"cosine_score,omitempty"`
 	ContentTruncated bool     `json:"content_truncated,omitempty"`
 }
 
@@ -122,7 +125,7 @@ func contextCmd(factory modelFactory) *cobra.Command {
 
 		out := memoryContext{Protocol: 1, Status: "missing_index", Memories: []memoryItem{}}
 		if options.model != "" {
-			out.Retrieval = "learned_local_ollama"
+			out.Retrieval = options.retrieval()
 			out.Learned = &learnedContextInfo{Model: options.model, ModelStatus: "not_probed", DocumentsIncluded: options.documents}
 		}
 		if len(query) > 4096 {
@@ -137,7 +140,7 @@ func contextCmd(factory modelFactory) *cobra.Command {
 		} else if err != nil {
 			return err
 		}
-		u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+		u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
 		db, err := sql.Open("sqlite", u.String())
 		if err != nil {
 			return err
@@ -175,7 +178,8 @@ func contextCmd(factory modelFactory) *cobra.Command {
 			}
 		}
 		if options.model != "" {
-			return options.write(cmd, db, factory, learned.SearchRequest{Query: query, Model: options.model, Scope: options.scope, SourceDB: source, ExcludeDocuments: !options.documents, Limit: limit, MinScore: options.minScore})
+			return options.write(cmd, db, factory, learned.SearchRequest{Query: query, Model: options.model, Scope: options.scope, SourceDB: source,
+				ExcludeDocuments: !options.documents, Limit: limit, MinScore: options.minScore, Hybrid: options.hybrid})
 		}
 		if limit <= 0 || limit > 50 {
 			limit = 20
@@ -252,7 +256,11 @@ func contextCmd(factory modelFactory) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: query, SourceDB: source, Limit: limit, RecentWhenEmpty: true, RecencyWeight: rw, RecencyHalfLifeDays: parseRecencyHalfLifeDays(recencyHalfLife)})
+			hlDays, err := parseRecencyHalfLifeDays(recencyHalfLife)
+			if err != nil {
+				return err
+			}
+			results, err := store.Search(cmd.Context(), db, store.SearchOpts{Query: query, SourceDB: source, Limit: limit, RecentWhenEmpty: true, RecencyWeight: rw, RecencyHalfLifeDays: hlDays})
 			if err != nil {
 				return err
 			}
@@ -280,6 +288,7 @@ func contextCmd(factory modelFactory) *cobra.Command {
 	cmd.Flags().StringVar(&options.scope, "learned-scope", "", "exact memory scope for learned context")
 	cmd.Flags().Float64Var(&options.minScore, "learned-min-score", -1, "minimum learned cosine score (-1–1)")
 	cmd.Flags().BoolVar(&options.documents, "learned-include-documents", false, "include explicitly ingested local documents in learned context")
+	cmd.Flags().BoolVar(&options.hybrid, "learned-hybrid", false, "combine keyword and vector ranks in memory context")
 	cmd.Flags().StringVar(&recencyWeight, "recency-weight", "", "recency term weight (default 0.15)")
 	cmd.Flags().StringVar(&recencyWeight, "recency", "", "recency term weight (default 0.15)")
 	cmd.Flags().StringVar(&recencyWeight, "recency-factor", "", "recency term weight (default 0.15)")

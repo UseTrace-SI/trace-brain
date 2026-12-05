@@ -12,6 +12,9 @@ func TestRegressionSemanticMCPInvalidConfigurationDoesNotCreateState(t *testing.
 		{"--semantic-endpoint", "http://localhost"},
 		{"--semantic-model", "test:1", "--semantic-endpoint", "https://example.com"},
 		{"--semantic-model", "test\n1"},
+		{"--workspace-database", "alias=relative.db"},
+		{"--workspace-database", "bad alias=/missing.db"},
+		{"--workspace-database", "same=/missing-a.db", "--workspace-database", "same=/missing-b.db"},
 	} {
 		path := filepath.Join(t.TempDir(), "missing", "memory.db")
 		command := newRootWithModelProvider(func(string) (modelProvider, error) { t.Fatal("validation created provider"); return nil, nil })

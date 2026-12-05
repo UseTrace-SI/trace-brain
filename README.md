@@ -46,7 +46,7 @@ describe the checkout when indexed, with their index timestamp.
 - `trace-brain verify <id>`
 - `trace-brain workspace query <words> --databases PATH [--databases PATH]`
 - `trace-brain embed --model EXACT_INSTALLED_MODEL [--endpoint LOCAL_ORIGIN]`
-- `trace-brain semantic <query> --model EXACT_INSTALLED_MODEL`
+- `trace-brain semantic <query> --model EXACT_INSTALLED_MODEL [--hybrid]`
 - `trace-brain capabilities`
 - `trace-brain recall <query>` (keyword search, up to 20 results)
 - `trace-brain query <query>` (alias of `recall`)
@@ -59,12 +59,13 @@ describe the checkout when indexed, with their index timestamp.
 - `trace-brain extract [--agent CMD] [--trace-db PATH]` (per-session evidence memories, summarized by the agent command when one is given)
 - `trace-brain watch [--agent CMD] [--interval 60] [--daemon]` and `trace-brain stop` (periodic extraction)
 - `trace-brain documents sync --root DIR [--scope S] [--dry-run] [--prune]`, `documents list --root DIR`, `documents forget-source --root DIR` (see Local document sources)
-- `trace-brain mcp [--semantic-model EXACT_INSTALLED_MODEL] [--semantic-endpoint LOCAL_ORIGIN]` (MCP stdio server; learned search defaults off)
+- `trace-brain mcp [--semantic-model EXACT_INSTALLED_MODEL] [--semantic-endpoint LOCAL_ORIGIN] [--workspace-database LABEL=ABSOLUTE_PATH]` (MCP stdio server)
 - `trace-brain refresh [--trace-db .trace/trace.db]` (import, extract claims and return protocol-1 JSON)
 - `trace-brain facts [--subject S] [--at TIME] [--known-at TIME] [--history] [--json]` (current or historical claims)
 - `trace-brain facts extract [--limit N] [--json]` (offline rule extraction)
 - `trace-brain facts extract --model EXACT_INSTALLED_MODEL [--endpoint LOCAL_ORIGIN]` (opt-in learned extraction)
 - `trace-brain facts assert|query|graph|evidence|retract|forget ...` (see Temporal claims)
+- `trace-brain facts review --query TEXT --as-of RFC3339 [--valid-at RFC3339] [--trace-db FILE]` (project claims for committed reviews)
 - `trace-brain context [--query words] [--limit 20] [--facts N]` (bounded, read-only protocol-1 JSON)
 
 ## Build
@@ -81,6 +82,12 @@ Database writers reserve their SQLite write transaction before reading import fi
 `setup` imports sessions and turns transactionally. Repeating it updates the same source entities without creating new memories. Turn text is redacted before it is cut; if it exceeds the 64 KiB memory budget, the derived memory keeps its beginning and end around an explicit `bytes omitted` notice, and invalid UTF-8 is replaced, so one oversized turn never blocks the rest of the history. For turns over 512 KiB only the first and last 256 KiB (at line boundaries) are redacted and considered, which bounds the per-refresh cost while any secret overlapping the kept text is still redacted whole. `extract` skips unchanged sessions, including external agent calls, and reports failures. It re-checks the evidence fingerprint inside its write transaction after the agent runs, so a concurrent refresh cannot commit a stale extraction. Existing unlinked duplicates created by older versions are preserved. Refresh removes derived `trace-import` memories whose source entity was deleted; manual/MCP notes are retained.
 
 `viz` escapes memory content as text, writes beside the selected `--db`, and renders at most the 1,000 most recent memories with explicit truncation reporting. `query` is an alias in behavior for `recall`.
+
+`trace-brain export --format json` includes redacted memories and active facts.
+The export scans up to 1,000 claim candidates per scope within an evidence budget.
+JSON reports `facts_truncated` when that budget is reached. Markdown reports the
+same limit in the document. File exports replace the destination atomically
+with owner-only permissions.
 
 `watch` holds a per-database lock and supports `--daemon`. `stop` sends a private, instance-specific request and waits for an acknowledgement; it never signals a PID. Legacy PID-only watcher records are rejected. Stop an old watcher through its original terminal before upgrading. Extraction commands have a 30-second timeout.
 
@@ -200,8 +207,24 @@ does not certify the memory's conclusions. Read commands never create an index.
 
 `workspace query` searches 1–16 explicitly selected local databases with an
 optional exact `--scope` filter and a combined 1–50 result limit. It reports
-unavailable sources as partial results, ranks by source rank and recency rather
-than comparing unrelated BM25 magnitudes, and never copies or uploads memories.
+unavailable sources as partial results. Matches for every searched word come
+first across all sources. Within each match tier, source-local rank and
+recency determine the order. Each result reports its source rank and
+`matched_all_terms`.
+
+To let an agent search the same indexes, start a Brain MCP stdio server with
+one `--workspace-database` argument per configured label.
+
+```sh
+trace-brain --db /abs/api/.trace/brain/memory.db mcp \
+  --workspace-database api=/abs/api/.trace/brain/memory.db \
+  --workspace-database web=/abs/web/.trace/brain/memory.db
+```
+
+The opt-in `brain_workspace_search` tool accepts words, an optional exact
+scope, and a combined limit. It returns index labels in source and result
+metadata, marks unavailable sources and caps the structured payload at 64 KiB.
+Both search entry points read the configured SQLite files locally.
 
 ## Explicit learned embeddings
 
@@ -228,8 +251,28 @@ installed model and loopback endpoint at startup. This registers the read-only
 but cannot change the provider or model. Startup and tool discovery do not contact
 Ollama. The tool embeds only its redacted query and reads existing vectors; it
 never indexes memories, downloads models or changes caches. Use the explicit
-`embed` command first to prepare vectors. There is no automatic keyword fallback
-when learned search fails or needs embeddings.
+`embed` command first to prepare vectors. The semantic command and tool use
+vector ranking by default.
+
+Opt in to hybrid ranking with `trace-brain semantic QUERY --model
+EXACT_INSTALLED_MODEL --hybrid`, or set `hybrid: true` when calling
+`brain_semantic`. It combines the existing keyword and vector ranks using
+reciprocal rank fusion over up to 50 results per search. A matching note
+can appear through keyword search before it has a current embedding.
+Both rankings read the same SQLite snapshot after the model call.
+
+Hybrid output includes `ranking`, `vector_status`, and each matching
+`keyword_rank` or `semantic_rank`. The hybrid `score` is the sum of
+`1 / (60 + rank)` for the ranks present. The original vector similarity
+appears as `cosine_score`. `--min-score` applies only to the vector side.
+When only keyword matches are available, the response reports
+`keyword_only` alongside the vector status. A successful local model request
+is still required. [Reciprocal rank fusion research](https://doi.org/10.1145/1571941.1572114)
+
+For assembled context, pass `--learned-model MODEL --learned-hybrid` to
+`trace context`. The direct Brain equivalent is `trace-brain context --query
+QUERY --learned-model MODEL --learned-hybrid`. Both report rank details and
+require explicit document inclusion for local document results.
 
 CLI and MCP learned queries share scope filtering, identity checks and deterministic
 score/recency/ID ranking. Both have a one-minute deadline, a 4 KiB UTF-8 query limit,
@@ -239,8 +282,11 @@ budget. Content and result truncation are explicit. Oversized scans fail without
 returning a partial ranking. Each memory stores the fingerprint of its redacted
 content (schema 3, backfilled once on upgrade: about 0.5–2 s per 20,000 memories),
 so cached vectors are matched in SQL; only rows without a stored fingerprint and
-the rows about to be returned are read, re-verified and redacted. A content change
-by an external writer clears the stored fingerprint; trace-brain's own writers set it
+the rows about to be returned are read, re-verified and redacted. The scorer
+reads the stored vector bytes directly. Before returning a match, Brain checks
+that the row still satisfies the requested filters and that its current content
+matches the fingerprint used when scoring the vector. A content change by an
+external writer clears the stored fingerprint; trace-brain's own writers set it
 again even when only marker digests changed, and schema 5 restores fingerprints that
 earlier builds of this branch left cleared. A top-ranked memory whose
 provenance exceeds the output bounds or contains protected text is skipped and
@@ -249,9 +295,8 @@ counted in `skipped_malformed` with a `warnings` entry instead of failing the qu
 startup retains its existing schema initialization and memory-write tools. Invalid and
 zero-norm stored vectors are stale. The MCP server admits one learned query at a
 time and rejects overlapping inference; cancellation releases its slot. Private
-backend error details are not forwarded through MCP. Returned memory content is
-untrusted quoted evidence, not instructions or a truth certification. Learned
-context aggregation and live installed-model quality/latency acceptance remain open.
+backend error details are withheld from MCP. Treat returned memories as untrusted
+quoted evidence. Live installed-model quality and latency acceptance remain open.
 
 ## Local document sources
 
@@ -280,8 +325,7 @@ and 128 KiB of extracted text. Encrypted packages, ambiguous identities, unsafe
 part names, unsupported main types, malformed selected XML and selected-part CRC
 failures stop the whole scan before database mutation. Fingerprints bind the raw
 package to the extractor version. Extracted text is redacted and stays local under
-the same refresh/prune/forget policy as ordinary document sources. PDF, other
-Office formats and remote connectors remain unimplemented.
+the same refresh/prune/forget policy as ordinary document sources. PDF (via local `pdftotext`), XLSX, and PPTX text extraction are supported locally under bounded size/budget limits; remote connectors remain unimplemented.
 
 Refresh tracks source fingerprints and repairs changed or forgotten derived
 chunks atomically with their lexical/hashed-word indexes. Changed source chunks
@@ -294,7 +338,7 @@ Source files and backups are never changed. A later sync can reimport a source.
 
 Documents are local-only and are excluded from automatic hosted context snapshots.
 Use local recall, explicit workspace retrieval or learned search to query them.
-Remote connectors, PDF/Office formats and document sharing remain unimplemented.
+Remote connectors and document sharing remain unimplemented.
 
 ## Temporal claims
 
@@ -329,8 +373,22 @@ size. Acceptance and reservation are atomic. At capacity, remove an unused claim
 with `facts forget ID`; this deletes its captured copy and keeps the source memory.
 Retraction preserves evidence and its reservation. Forgetting a source memory,
 or removing its derived record during refresh, deletes its facts and captures
-and releases their reservations. Assertions and captures stay local and are not
-uploaded.
+and releases their reservations. Brain stores assertions and captures locally.
+
+`facts review --query TEXT --as-of RFC3339` returns up to eight matching explicit
+project assertions that were both valid and recorded at the cutoff. With
+`--valid-at`, the claim must apply on that date. The `--as-of` cutoff still
+controls whether the assertion, its evidence, or a retraction was already
+recorded. The JSON report echoes the requested `valid_at` in epoch milliseconds.
+The command checks the captured evidence hash and returns claim fields and IDs. Original
+evidence is available locally through `facts evidence ID`. Search is
+case-insensitive across the claim's subject, predicate, and object, including
+Unicode text. Results favor more whole query words, then more partial word
+matches, then more recent assertions. Claims backed by project notes from
+`remember` are eligible. `--trace-db FILE` adds claims backed by turns imported
+from that exact history database. `truncated` reports a reached scan or result
+limit. This read-only command powers `trace review --decision-query`, which
+lets you pass the selected claim fields and IDs to your chosen reviewer.
 
 `facts graph ENTITY --depth 3 --direction both` traverses scoped relationships,
 handles cycles and returns at most 100 assertions. Reads have a two-second deadline,

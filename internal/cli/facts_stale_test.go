@@ -37,6 +37,9 @@ func TestCheckFactsAgainstGraphDetectsStaleAndVerified(t *testing.T) {
 	if _, err := store.AssertFact(ctx, memDB, store.Fact{Scope: "project", Subject: "VerifyToken", Predicate: "defined_in", Object: "auth.go", ValidFrom: now, EvidenceID: "ev1"}, now); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.AssertFact(ctx, memDB, store.Fact{Scope: "project", Subject: "VerifyToken", Predicate: "defined_in", Object: "old_auth.go", ValidFrom: now, EvidenceID: "ev1"}, now); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.AssertFact(ctx, memDB, store.Fact{Scope: "project", Subject: "DeletedHelper", Predicate: "referenced_in", Object: "turn:1", ValidFrom: now, EvidenceID: "ev1"}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +51,7 @@ func TestCheckFactsAgainstGraphDetectsStaleAndVerified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("checkFactsAgainstGraph: %v", err)
 	}
-	if report.Checked != 2 || report.Verified != 1 || report.StaleMissing != 1 || report.Poisoned != 1 {
+	if report.Checked != 3 || report.Verified != 1 || report.StaleMissing != 2 || report.Poisoned != 1 {
 		t.Fatalf("unexpected stale report: %+v", report)
 	}
 	// Missing graph.db must return an error without creating a file.
