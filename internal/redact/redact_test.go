@@ -203,3 +203,50 @@ func TestTitleCaseSecretHintsAreRedacted(t *testing.T) {
 		t.Fatalf("title-case secret/bearer bypassed redaction: %q", out)
 	}
 }
+
+// URLs with an empty user name (redis://:password@host) used to keep their
+// password: the rule required a non-empty user name.
+func TestURLCredentialsWithEmptyUserName(t *testing.T) {
+	for _, tc := range []struct{ input, secret string }{
+		{"redis://:pw4redis9@cache.example.invalid:6379", "pw4redis9"},
+		{"postgres://:pgpass77@db.example.invalid/app", "pgpass77"},
+		{"amqp://:rabbit42@mq.example.invalid", "rabbit42"},
+		{"REDIS_URL=redis://:p4ssw0rdXYZ@redis-12345.example.com:12345", "p4ssw0rdXYZ"},
+	} {
+		got := (Redactor{}).Text(tc.input)
+		if strings.Contains(got, tc.secret) || !strings.Contains(got, "⟨redacted:") {
+			t.Errorf("Text(%q) = %q keeps the password", tc.input, got)
+		}
+	}
+	// No password, nothing to mask.
+	for _, input := range []string{"https://user:@example.invalid/path", "http://localhost:8080/path", "ssh://git@example.invalid/repo.git"} {
+		if got := (Redactor{}).Text(input); got != input {
+			t.Errorf("Text(%q) = %q; want it unchanged", input, got)
+		}
+	}
+}
+
+// FuzzURLCredentials checks that a password in a URL's user information never
+// survives, whatever the user name, including an empty one.
+func FuzzURLCredentials(f *testing.F) {
+	for _, seed := range [][3]string{{"redis", "", "pw"}, {"postgres", "", "hunter2pw"}, {"https", "user", ""}, {"mongodb+srv", "admin", "s3cr3t!"}} {
+		f.Add(seed[0], seed[1], seed[2])
+	}
+	f.Fuzz(func(t *testing.T, scheme, user, password string) {
+		valid := func(s string, extra string) bool {
+			for _, r := range s {
+				if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(extra, r)) {
+					return false
+				}
+			}
+			return true
+		}
+		if scheme == "" || !(scheme[0] >= 'a' && scheme[0] <= 'z') || !valid(scheme, "+.-") || !valid(user, "._-") || len(password) < 4 || !valid(password, "!$%^&*()_-") {
+			return
+		}
+		input := scheme + "://" + user + ":" + password + "@host.example.invalid/x"
+		if got := (Redactor{}).Text(input); strings.Contains(got, ":"+password+"@") {
+			t.Fatalf("Text(%q) = %q keeps the password", input, got)
+		}
+	})
+}

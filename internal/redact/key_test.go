@@ -169,3 +169,35 @@ func TestCheckMarkerKey(t *testing.T) {
 		})
 	}
 }
+
+func TestConcurrentGoroutinesRepairADamagedKeyToOneKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), markerKeyFile)
+	for round := 0; round < 20; round++ {
+		if err := os.WriteFile(path, []byte("damaged"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		keys := make([][]byte, 16)
+		var wg sync.WaitGroup
+		for i := range keys {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				key, err := loadMarkerKey(path)
+				if err != nil {
+					t.Error(err)
+				}
+				keys[i] = key
+			}()
+		}
+		wg.Wait()
+		onDisk, err := readMarkerKey(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range keys {
+			if !bytes.Equal(key, onDisk) {
+				t.Fatalf("round %d: a goroutine used %x; key on disk %x", round, key, onDisk)
+			}
+		}
+	}
+}
