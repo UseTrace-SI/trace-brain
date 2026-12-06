@@ -7,11 +7,8 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/UseTrace-SI/trace-brain/internal/embed"
@@ -95,17 +92,9 @@ func importTrace(ctx context.Context, out io.Writer, path, agentCmd string, extr
 		if extract && agentCmd != "" {
 			agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
-			c := exec.CommandContext(agentCtx, "sh", "-c", agentCmd)
-			// Cancel the entire command group, including an agent launched by
-			// the shell. Killing only the shell can leave its children holding
-			// stdout open and prevent watcher shutdown indefinitely.
-			c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			c.Cancel = func() error {
-				err := syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-				if err == syscall.ESRCH {
-					return os.ErrProcessDone
-				}
-				return err
+			c, err := platform.ShellCommand(agentCtx, agentCmd)
+			if err != nil {
+				return false, fmt.Errorf("extracting session %s: %w", sid, err)
 			}
 			c.WaitDelay = time.Second
 			c.Stdin = strings.NewReader("Extract a concise memory (one sentence) about this session: " + content)
@@ -113,7 +102,11 @@ func importTrace(ctx context.Context, out io.Writer, path, agentCmd string, extr
 			stderr := &extractBuffer{limit: 4096, cancel: cancel}
 			c.Stdout = output
 			c.Stderr = stderr
-			err := c.Run()
+			// Cancellation ends the shell together with every process it
+			// started, including the agent. Ending only the shell can leave
+			// its children holding stdout open and prevent watcher shutdown
+			// indefinitely.
+			err = platform.RunTree(c)
 			if output.exceeded || stderr.exceeded {
 				return false, fmt.Errorf("extracting session %s: output exceeds limit", sid)
 			}

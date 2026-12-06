@@ -15,11 +15,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/UseTrace-SI/trace-brain/internal/documents"
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
@@ -130,7 +130,7 @@ func openDocument(root *os.Root, path string) (*os.File, error) {
 	if err != nil || !before.Mode().IsRegular() {
 		return nil, fmt.Errorf("document is not a regular file")
 	}
-	file, err := current.OpenFile(leaf, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := platform.OpenNoFollow(current, leaf)
 	if err != nil {
 		return nil, fmt.Errorf("opening document failed")
 	}

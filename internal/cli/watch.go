@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/spf13/cobra"
 )
 
@@ -46,7 +47,7 @@ func watchCmd() *cobra.Command {
 			defer log.Close()
 			child := exec.Command(exe, "watch", "--interval", fmt.Sprint(interval), "--agent", agentCmd, "--trace-db", traceDB, "--db", dbPath)
 			child.Stdout, child.Stderr = log, log
-			child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			platform.Detach(child)
 			if err := child.Start(); err != nil {
 				return err
 			}
@@ -60,7 +61,7 @@ func watchCmd() *cobra.Command {
 					_, err = fmt.Fprintf(cmd.OutOrStdout(), "watcher started (pid %d)\n", pid)
 					return err
 				}
-				if child.Process.Signal(syscall.Signal(0)) != nil {
+				if !platform.Alive(child.Process) {
 					break
 				}
 				time.Sleep(20 * time.Millisecond)
@@ -89,10 +90,10 @@ func runWatcher(parent context.Context, path string, interval time.Duration, ext
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := platform.TryLock(lock); err != nil {
 		return fmt.Errorf("watcher already running: %w", err)
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	defer platform.Unlock(lock)
 	for _, suffix := range []string{".watch.stop", ".watch.ack"} {
 		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
 			return err
@@ -120,7 +121,7 @@ func runWatcher(parent context.Context, path string, interval time.Duration, ext
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), pidPath); err != nil {
+	if err := platform.Rename(f.Name(), pidPath); err != nil {
 		return err
 	}
 	defer os.Remove(pidPath)
@@ -183,7 +184,7 @@ func stopWatcher(path string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), path+".watch.stop"); err != nil {
+	if err := platform.Rename(f.Name(), path+".watch.stop"); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(2 * time.Second)
