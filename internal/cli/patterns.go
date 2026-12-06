@@ -7,12 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
@@ -38,8 +38,7 @@ func patternsCmd() *cobra.Command {
 		if err != nil {
 			return fmt.Errorf("opening Trace source: %w", err)
 		}
-		u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
-		src, err := sql.Open("sqlite", u.String())
+		src, err := sql.Open("sqlite", platform.FileURI(path, "mode=ro&_pragma=busy_timeout(2000)"))
 		if err != nil {
 			return err
 		}

@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/UseTrace-SI/trace-brain/internal/embed"
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 )
@@ -29,8 +29,7 @@ func importTrace(ctx context.Context, out io.Writer, path, agentCmd string, extr
 	if err != nil {
 		return fmt.Errorf("opening Trace source: %w", err)
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
-	src, err := sql.Open("sqlite", u.String())
+	src, err := sql.Open("sqlite", platform.FileURI(path, "mode=ro&_pragma=busy_timeout(2000)"))
 	if err != nil {
 		return err
 	}

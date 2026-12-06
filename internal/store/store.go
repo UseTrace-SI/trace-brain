@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	_ "modernc.org/sqlite"
 )
@@ -24,8 +25,7 @@ func Open(path string) (*sql.DB, error) {
 		if err != nil {
 			return nil, err
 		}
-		u := url.URL{Scheme: "file", Path: absolute, RawQuery: options.Encode()}
-		dsn = u.String()
+		dsn = platform.FileURI(absolute, options.Encode())
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
