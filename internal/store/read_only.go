@@ -4,9 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
+
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 )
 
 // OpenReadOnly opens an existing index and verifies that this build can read
@@ -19,8 +20,7 @@ func OpenReadOnly(ctx context.Context, databasePath string) (*sql.DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("memory index is missing; run refresh or remember first: %w", err)
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open("sqlite", platform.FileURI(path, "mode=ro&_pragma=busy_timeout(2000)"))
 	if err != nil {
 		return nil, err
 	}

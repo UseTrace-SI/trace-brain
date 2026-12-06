@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
@@ -148,7 +149,7 @@ func writeBrainExport(path, content string) error {
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("closing export: %w", err)
 	}
-	if err := os.Rename(file.Name(), path); err != nil {
+	if err := platform.Rename(file.Name(), path); err != nil {
 		return fmt.Errorf("publishing export: %w", err)
 	}
 	return nil
