@@ -160,6 +160,9 @@ in your MCP client. For clients that read a project `.mcp.json`:
 ```
 
 Use an absolute `--db` path: MCP clients may start servers in another directory.
+If the project already has a `.mcp.json`, for example the one `trace init` writes
+with a `trace` server, add the `trace-brain` entry to the existing `mcpServers`
+object instead of replacing the file.
 
 | Tool | Purpose |
 | --- | --- |
