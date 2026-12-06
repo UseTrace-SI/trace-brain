@@ -1,0 +1,19 @@
+{
+  "about": "Every trace-brain invocation the Trace CLI makes, as argument vectors. DB, TRACE_DB, GRAPH_DB and TIME are placeholders. Keep a copy in trace-cli's companion tests; when either side changes an invocation, update both.",
+  "trace_cli_commit": "29de8990c42b14d686a836ead1eaaebe6f6f98f8",
+  "invocations": [
+    {"source": "internal/cli/tui.go /remember", "args": ["--db", "DB", "remember", "companion contract note"], "run": true},
+    {"source": "internal/companions/companions.go Refresh", "args": ["--db", "DB", "refresh", "--trace-db", "TRACE_DB"]},
+    {"source": "internal/companions/companions.go LookupWithLearned", "args": ["--db", "DB", "context", "--trace-db", "TRACE_DB", "--query", "retry policy", "--limit", "20"]},
+    {"source": "internal/companions/companions.go LookupWithLearned (learned)", "args": ["--db", "DB", "context", "--trace-db", "TRACE_DB", "--query", "retry policy", "--limit", "20", "--learned-model", "nomic-embed-text:latest", "--learned-endpoint", "http://127.0.0.1:11434", "--learned-min-score", "0.25", "--learned-scope", "project", "--learned-include-documents", "--learned-hybrid"]},
+    {"source": "internal/companions/decisions.go ReviewDecisionsAt", "args": ["--db", "DB", "facts", "review", "--query=retry policy", "--as-of", "TIME", "--valid-at", "TIME", "--trace-db", "TRACE_DB"]},
+    {"source": "internal/mcp/companions_tools.go brain_check_stale", "args": ["--db", "DB", "facts", "--scope", "project", "check-stale", "--graph-db", "GRAPH_DB", "--json", "--limit", "50"]},
+    {"source": "internal/mcp/companions_tools.go brain_export_markdown", "args": ["--db", "DB", "export", "--format", "md", "--scope", "project", "--wikilinks", "--limit", "100"], "run": true},
+    {"source": "internal/cli/tui.go /brain-export", "args": ["--db", "DB", "export", "--format", "md"], "run": true},
+    {"source": "internal/cli/tui.go /brain-stale", "args": ["--db", "DB", "facts", "check-stale", "--graph-db", "GRAPH_DB"]},
+    {"source": "internal/cli/tui.go /brain-facts", "args": ["--db", "DB", "facts", "list"], "run": true},
+    {"source": "scripts/companions_e2e.py", "args": ["--db", "DB", "mcp", "--semantic-model", "fixture:never-pull", "--semantic-endpoint", "http://127.0.0.1:1"]},
+    {"source": "scripts/companions_e2e.py", "args": ["capabilities"], "run": true, "json": true},
+    {"source": "trace-platform scripts/build-stack.mjs", "args": ["version"], "run": true}
+  ]
+}

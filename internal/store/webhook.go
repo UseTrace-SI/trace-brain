@@ -13,8 +13,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/UseTrace-SI/trace-brain/internal/redact"
 )
 
 const maxWebhooks = 16
@@ -86,7 +91,142 @@ func validateWebhookURL(rawURL string) (string, error) {
 	return u.String(), nil
 }
 
-func AddWebhook(ctx context.Context, db *sql.DB, rawURL, secret string, at int64) (Webhook, error) {
+// Webhook registrations live in the user's configuration directory, keyed by
+// the memory database file, never in the database itself: a copied or shared
+// repository database must not carry delivery targets or signing secrets.
+
+const webhookConfigVersion = 1
+
+// maxWebhookConfigBytes bounds the registry file read.
+const maxWebhookConfigBytes = 1 << 20
+
+type webhookConfig struct {
+	Version   int                  `json:"version"`
+	Databases map[string][]Webhook `json:"databases"`
+}
+
+// storedWebhook is the on-disk form; Webhook never serializes its secret.
+type storedWebhook struct {
+	ID        string `json:"id"`
+	URL       string `json:"url"`
+	Secret    string `json:"secret"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// WebhookConfigPath returns the user-level webhook registry:
+// $XDG_CONFIG_HOME/trace-brain/webhooks.json when XDG_CONFIG_HOME is set,
+// otherwise trace-brain/webhooks.json in the operating system's user
+// configuration directory (os.UserConfigDir).
+func WebhookConfigPath() (string, error) {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir != "" && !filepath.IsAbs(dir) {
+		dir = ""
+	}
+	if dir == "" {
+		var err error
+		if dir, err = os.UserConfigDir(); err != nil {
+			return "", fmt.Errorf("locating the user configuration directory: %w", err)
+		}
+	}
+	return filepath.Join(dir, "trace-brain", "webhooks.json"), nil
+}
+
+// WebhookDatabaseKey identifies a memory database in the registry by its
+// absolute path with symbolic links resolved, so a copy elsewhere has no
+// registrations.
+func WebhookDatabaseKey(databasePath string) (string, error) {
+	absolute, err := filepath.Abs(databasePath)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(absolute)); err == nil {
+		absolute = filepath.Join(resolved, filepath.Base(absolute))
+	}
+	return absolute, nil
+}
+
+func readWebhookConfig() (webhookConfig, string, error) {
+	config := webhookConfig{Version: webhookConfigVersion, Databases: map[string][]Webhook{}}
+	path, err := WebhookConfigPath()
+	if err != nil {
+		return config, "", err
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return config, path, nil
+	}
+	if err != nil {
+		return config, path, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxWebhookConfigBytes {
+		return config, path, fmt.Errorf("%s must be a regular file of at most 1 MiB", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return config, path, err
+	}
+	var stored struct {
+		Version   int                        `json:"version"`
+		Databases map[string][]storedWebhook `json:"databases"`
+	}
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return config, path, fmt.Errorf("reading %s: %w", path, err)
+	}
+	if stored.Version != webhookConfigVersion {
+		return config, path, fmt.Errorf("%s has unsupported version %d", path, stored.Version)
+	}
+	for key, hooks := range stored.Databases {
+		for _, h := range hooks {
+			config.Databases[key] = append(config.Databases[key], Webhook(h))
+		}
+	}
+	return config, path, nil
+}
+
+// writeWebhookConfig replaces the registry atomically with owner-only
+// permissions.
+func writeWebhookConfig(config webhookConfig, path string) error {
+	stored := struct {
+		Version   int                        `json:"version"`
+		Databases map[string][]storedWebhook `json:"databases"`
+	}{webhookConfigVersion, map[string][]storedWebhook{}}
+	for key, hooks := range config.Databases {
+		if len(hooks) == 0 {
+			continue
+		}
+		for _, h := range hooks {
+			stored.Databases[key] = append(stored.Databases[key], storedWebhook(h))
+		}
+	}
+	data, err := json.MarshalIndent(stored, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".webhooks-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name())
+	if err := temporary.Chmod(0o600); err != nil {
+		temporary.Close()
+		return err
+	}
+	if _, err := temporary.Write(append(data, '\n')); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary.Name(), path)
+}
+
+// AddWebhook registers a delivery target for the database identified by key
+// (see WebhookDatabaseKey) in the user-level registry.
+func AddWebhook(key, rawURL, secret string, at int64) (Webhook, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	secret = strings.TrimSpace(secret)
 	if rawURL == "" {
@@ -99,25 +239,69 @@ func AddWebhook(ctx context.Context, db *sql.DB, rawURL, secret string, at int64
 	if err != nil {
 		return Webhook{}, err
 	}
-	var count int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM webhooks").Scan(&count); err != nil {
+	config, path, err := readWebhookConfig()
+	if err != nil {
 		return Webhook{}, err
 	}
-	if count >= maxWebhooks {
+	if len(config.Databases[key]) >= maxWebhooks {
 		return Webhook{}, fmt.Errorf("webhook limit (%d) reached", maxWebhooks)
 	}
 	hook := Webhook{ID: newWebhookID(), URL: cleanURL, Secret: secret, CreatedAt: at}
 	if at <= 0 {
 		hook.CreatedAt = time.Now().UnixMilli()
 	}
-	_, err = db.ExecContext(ctx, "INSERT INTO webhooks(id,url,secret,created_at) VALUES(?,?,?,?)", hook.ID, hook.URL, hook.Secret, hook.CreatedAt)
-	if err != nil {
+	config.Databases[key] = append(config.Databases[key], hook)
+	if err := writeWebhookConfig(config, path); err != nil {
 		return Webhook{}, err
 	}
 	return hook, nil
 }
 
-func ListWebhooks(ctx context.Context, db *sql.DB) ([]Webhook, error) {
+// ListWebhooks returns the registrations for the database identified by key.
+func ListWebhooks(key string) ([]Webhook, error) {
+	config, _, err := readWebhookConfig()
+	if err != nil {
+		return nil, err
+	}
+	hooks := append([]Webhook{}, config.Databases[key]...)
+	return hooks, nil
+}
+
+// RemoveWebhook deletes a registration by ID or URL. It reports whether one
+// was found in the registry.
+func RemoveWebhook(key, idOrURL string) (bool, error) {
+	idOrURL = strings.TrimSpace(idOrURL)
+	if idOrURL == "" {
+		return false, fmt.Errorf("webhook id or URL is required")
+	}
+	config, path, err := readWebhookConfig()
+	if err != nil {
+		return false, err
+	}
+	kept := []Webhook{}
+	for _, h := range config.Databases[key] {
+		if h.ID != idOrURL && h.URL != idOrURL {
+			kept = append(kept, h)
+		}
+	}
+	if len(kept) == len(config.Databases[key]) {
+		return false, nil
+	}
+	config.Databases[key] = kept
+	return true, writeWebhookConfig(config, path)
+}
+
+// Legacy registrations: releases before 0.0.1 stored webhooks in the memory
+// database. They are never delivered to; they can be listed, removed or moved
+// to the user-level registry with explicit consent.
+
+// ListLegacyWebhooks returns webhook rows stored in the database by an older
+// release.
+func ListLegacyWebhooks(ctx context.Context, db *sql.DB) ([]Webhook, error) {
+	var exists int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='webhooks'").Scan(&exists); err != nil || exists == 0 {
+		return []Webhook{}, err
+	}
 	rows, err := db.QueryContext(ctx, "SELECT id,url,secret,created_at FROM webhooks ORDER BY created_at,id")
 	if err != nil {
 		return nil, err
@@ -134,23 +318,107 @@ func ListWebhooks(ctx context.Context, db *sql.DB) ([]Webhook, error) {
 	return hooks, rows.Err()
 }
 
-func RemoveWebhook(ctx context.Context, db *sql.DB, idOrURL string) error {
-	idOrURL = strings.TrimSpace(idOrURL)
-	if idOrURL == "" {
-		return fmt.Errorf("webhook id or URL is required")
+// RemoveLegacyWebhook deletes a legacy row by ID or URL and reports whether
+// one existed.
+func RemoveLegacyWebhook(ctx context.Context, db *sql.DB, idOrURL string) (bool, error) {
+	var exists int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='webhooks'").Scan(&exists); err != nil || exists == 0 {
+		return false, err
 	}
 	res, err := db.ExecContext(ctx, "DELETE FROM webhooks WHERE id=? OR url=?", idOrURL, idOrURL)
 	if err != nil {
-		return err
+		return false, err
 	}
 	n, err := res.RowsAffected()
-	if err != nil {
-		return err
+	return n > 0, err
+}
+
+// MoveLegacyWebhooks copies valid legacy rows into the user-level registry
+// for key and then deletes every legacy row (invalid targets are dropped).
+// It returns the registrations moved.
+func MoveLegacyWebhooks(ctx context.Context, db *sql.DB, key string) ([]Webhook, error) {
+	legacy, err := ListLegacyWebhooks(ctx, db)
+	if err != nil || len(legacy) == 0 {
+		return []Webhook{}, err
 	}
-	if n == 0 {
-		return fmt.Errorf("webhook not found")
+	config, path, err := readWebhookConfig()
+	if err != nil {
+		return nil, err
+	}
+	moved := []Webhook{}
+	for _, h := range legacy {
+		cleanURL, err := validateWebhookURL(h.URL)
+		if err != nil || strings.TrimSpace(h.Secret) == "" {
+			continue
+		}
+		duplicate := false
+		for _, existing := range config.Databases[key] {
+			duplicate = duplicate || existing.URL == cleanURL
+		}
+		if duplicate {
+			continue
+		}
+		if len(config.Databases[key]) >= maxWebhooks {
+			return nil, fmt.Errorf("webhook limit (%d) reached", maxWebhooks)
+		}
+		h.URL = cleanURL
+		config.Databases[key] = append(config.Databases[key], h)
+		moved = append(moved, h)
+	}
+	if len(moved) > 0 {
+		if err := writeWebhookConfig(config, path); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := db.ExecContext(ctx, "DELETE FROM webhooks"); err != nil {
+		return nil, err
+	}
+	return moved, nil
+}
+
+// attached maps an open database to the registrations a command loaded for
+// it. Databases without an entry, such as those opened by tests or by other
+// tools, never deliver events.
+var attached sync.Map // *sql.DB -> []Webhook
+
+// AttachWebhooks makes later changes through db deliver to hooks.
+func AttachWebhooks(db *sql.DB, hooks []Webhook) {
+	if len(hooks) == 0 {
+		attached.Delete(db)
+		return
+	}
+	attached.Store(db, append([]Webhook{}, hooks...))
+}
+
+// DetachWebhooks stops deliveries for db.
+func DetachWebhooks(db *sql.DB) { attached.Delete(db) }
+
+func attachedWebhooks(db *sql.DB) []Webhook {
+	if hooks, ok := attached.Load(db); ok {
+		return hooks.([]Webhook)
 	}
 	return nil
+}
+
+// redactPayload re-applies redaction to every string of an event, so a value
+// that bypassed write-time redaction never leaves the machine.
+func redactPayload(value any) any {
+	switch v := value.(type) {
+	case string:
+		return (redact.Redactor{}).Text(v)
+	case map[string]any:
+		for key, item := range v {
+			v[key] = redactPayload(item)
+		}
+		return v
+	case []any:
+		for i, item := range v {
+			v[i] = redactPayload(item)
+		}
+		return v
+	default:
+		return v
+	}
 }
 
 func webhookHTTPClient(allowLoopback bool, timeout time.Duration) *http.Client {
@@ -182,11 +450,13 @@ func webhookHTTPClient(allowLoopback bool, timeout time.Duration) *http.Client {
 	}
 }
 
-// DispatchEvent POSTs a signed JSON payload to every registered webhook.
-// Delivery is best-effort and bounded so brain writes never stall past tool deadlines.
+// DispatchEvent POSTs a signed JSON payload to every webhook attached to db
+// (see AttachWebhooks). Every string in the payload is redacted again first.
+// Delivery is best-effort and bounded so brain writes never stall past tool
+// deadlines.
 func DispatchEvent(ctx context.Context, db *sql.DB, event string, payload map[string]any) {
-	hooks, err := ListWebhooks(ctx, db)
-	if err != nil || len(hooks) == 0 {
+	hooks := attachedWebhooks(db)
+	if len(hooks) == 0 {
 		return
 	}
 	envelope := map[string]any{
@@ -198,7 +468,16 @@ func DispatchEvent(ctx context.Context, db *sql.DB, event string, payload map[st
 		envelope[k] = v
 	}
 	envelope["data"] = payload
-	body, err := json.Marshal(envelope)
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		return
+	}
+	// Round-trip through generic JSON so nested structs are redacted too.
+	var generic any
+	if err := json.Unmarshal(encoded, &generic); err != nil {
+		return
+	}
+	body, err := json.Marshal(redactPayload(generic))
 	if err != nil {
 		return
 	}

@@ -66,7 +66,7 @@ func Open(path string) (*sql.DB, error) {
 
 // SchemaVersion is the PRAGMA user_version written by this binary. Databases
 // created before schema versioning report 0 and are upgraded in place.
-const SchemaVersion = 7
+const SchemaVersion = 8
 
 // migration upgrades a database from version-1 to version inside the single
 // IMMEDIATE transaction opened by migrate. Steps must be safe to apply to any
@@ -86,6 +86,7 @@ var migrations = []migration{
 	{5, "restore cleared content fingerprints", backfillContentHashes},
 	{6, "memory scope and updated_at columns", migrateMemoryColumns},
 	{7, "webhooks and patterns", migrateWebhooksPatterns},
+	{8, "redact-v4 re-redaction and fingerprints", migrateRedactV4},
 }
 
 // ErrNewerSchema reports a database written by a newer release.
