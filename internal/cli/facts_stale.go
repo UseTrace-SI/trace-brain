@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
@@ -104,8 +104,7 @@ func checkFactsAgainstGraph(ctx context.Context, memDB *sql.DB, graphDBPath, sco
 	if _, err := os.Stat(absGraph); err != nil {
 		return staleCheckReport{}, fmt.Errorf("graph database not found at %s: %w", absGraph, err)
 	}
-	u := url.URL{Scheme: "file", Path: absGraph, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
-	gdb, err := sql.Open("sqlite", u.String())
+	gdb, err := sql.Open("sqlite", platform.FileURI(absGraph, "mode=ro&_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return staleCheckReport{}, fmt.Errorf("opening graph database: %w", err)
 	}

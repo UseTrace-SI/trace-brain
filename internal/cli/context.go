@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/UseTrace-SI/trace-brain/internal/embed"
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	learned "github.com/UseTrace-SI/trace-brain/internal/semantic"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
@@ -140,8 +140,7 @@ func contextCmd(factory modelFactory) *cobra.Command {
 		} else if err != nil {
 			return err
 		}
-		u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(2000)"}
-		db, err := sql.Open("sqlite", u.String())
+		db, err := sql.Open("sqlite", platform.FileURI(path, "mode=ro&_pragma=busy_timeout(2000)"))
 		if err != nil {
 			return err
 		}

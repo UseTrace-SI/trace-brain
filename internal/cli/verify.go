@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"net/url"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -89,8 +89,7 @@ func referenceStatus(ctx context.Context, ref sourceReference) string {
 	if err != nil || !info.Mode().IsRegular() {
 		return "source_unavailable"
 	}
-	u := url.URL{Scheme: "file", Path: ref.Database, RawQuery: "mode=ro&_pragma=busy_timeout(100)"}
-	db, err := sql.Open("sqlite", u.String())
+	db, err := sql.Open("sqlite", platform.FileURI(ref.Database, "mode=ro&_pragma=busy_timeout(100)"))
 	if err != nil {
 		return "source_unavailable"
 	}
