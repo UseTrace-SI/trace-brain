@@ -59,7 +59,7 @@ func workspaceCmd() *cobra.Command {
 		if name == "" || strings.ContainsAny(name, "/\\") || name == "." || name == ".." {
 			return "", fmt.Errorf("invalid workspace name")
 		}
-		dir := filepath.Join(".trace-brain", "workspaces")
+		dir := projectFile(filepath.Join(".trace-brain", "workspaces"))
 		if createDir {
 			if err := os.MkdirAll(dir, 0700); err != nil {
 				return "", err

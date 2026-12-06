@@ -28,7 +28,7 @@ func patternsCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{Use: "patterns", Short: "Discover recurring prompt patterns and tool sequences from Trace sessions", RunE: func(cmd *cobra.Command, _ []string) error {
 		if traceDB == "" {
-			traceDB = ".trace/trace.db"
+			traceDB = projectFile(traceDatabase)
 		}
 		path, err := filepath.Abs(traceDB)
 		if err != nil {

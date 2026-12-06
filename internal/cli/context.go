@@ -153,8 +153,8 @@ func contextCmd(factory modelFactory) *cobra.Command {
 			return err
 		}
 		if source == "" {
-			if _, err := os.Stat(".trace/trace.db"); err == nil {
-				source = ".trace/trace.db"
+			if _, err := os.Stat(projectFile(traceDatabase)); err == nil {
+				source = projectFile(traceDatabase)
 			} else if !os.IsNotExist(err) {
 				return err
 			}

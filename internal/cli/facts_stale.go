@@ -85,12 +85,12 @@ func resolveGraphDBPath(explicit string) string {
 			return sibling
 		}
 	}
-	for _, candidate := range []string{filepath.Join(".trace", "graph", "graph.db"), filepath.Join(".trace-graph", "graph.db")} {
+	for _, candidate := range []string{projectFile(filepath.Join(".trace", "graph", "graph.db")), projectFile(filepath.Join(".trace-graph", "graph.db"))} {
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate
 		}
 	}
-	return filepath.Join(".trace", "graph", "graph.db")
+	return projectFile(filepath.Join(".trace", "graph", "graph.db"))
 }
 
 func checkFactsAgainstGraph(ctx context.Context, memDB *sql.DB, graphDBPath, scope string, limit int) (staleCheckReport, error) {
