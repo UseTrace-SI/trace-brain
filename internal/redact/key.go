@@ -10,10 +10,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 )
 
 // The marker key is shared with the Trace CLI (trace-cli internal/redact):
@@ -134,7 +137,10 @@ func loadMarkerKey(path string) ([]byte, error) {
 		// Keep the damaged file for inspection; never delete or overwrite a
 		// key in place, so a key published meanwhile is never lost.
 		aside := fmt.Sprintf("%s.damaged-%d", path, time.Now().UnixNano())
-		if err := os.Rename(path, aside); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// On Windows the move is refused while another process is reading
+		// the damaged key, which every process does before it waits for the
+		// lock; platform.Rename tries again for a moment.
+		if err := platform.Rename(path, aside); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("moving damaged marker key aside: %w", err)
 		}
 	}
@@ -185,6 +191,12 @@ var markerKeyLockWait = 500 * time.Millisecond
 
 var errDamagedMarkerKey = errors.New("marker key is damaged")
 
+// permissionBits reports whether files have the Unix permission bits that
+// keep the key private. Windows has none: os.FileMode shows every writable
+// file as 0666, and the key is protected by the access control list it
+// inherits from its directory, which this package does not inspect.
+var permissionBits = runtime.GOOS != "windows"
+
 func readMarkerKey(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -198,7 +210,7 @@ func readMarkerKey(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if info.Mode().Perm()&0077 != 0 {
+	if permissionBits && info.Mode().Perm()&0077 != 0 {
 		_ = f.Chmod(0600)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 256))
@@ -215,7 +227,8 @@ func readMarkerKey(path string) ([]byte, error) {
 // CheckMarkerKey reports whether the per-install marker key exists as a
 // private regular file this process can read. When it cannot be used, every
 // process redacts with its own ephemeral key, so equal secrets get different
-// markers. It never creates or repairs the key.
+// markers. It never creates or repairs the key. On Windows, which has no
+// permission bits, it does not check that the key is private.
 func CheckMarkerKey() (string, error) {
 	path, err := markerKeyPath()
 	if err != nil {
@@ -231,7 +244,7 @@ func CheckMarkerKey() (string, error) {
 	if !info.Mode().IsRegular() {
 		return path, fmt.Errorf("%s is not a regular file", path)
 	}
-	if info.Mode().Perm()&0077 != 0 {
+	if permissionBits && info.Mode().Perm()&0077 != 0 {
 		return path, fmt.Errorf("%s has mode %04o; want 0600", path, info.Mode().Perm())
 	}
 	f, err := os.Open(path)
