@@ -12,7 +12,9 @@ import (
 // re-fingerprint stored memories in a new schema migration.
 //
 // redact-v3: markers are keyed (HMAC) and fingerprints elide marker digests.
-const AlgorithmVersion = "redact-v3"
+// redact-v4: trace-cli's rules (redact.go) plus trace-brain's supplement; the
+// store re-redacts and re-fingerprints memories in schema 8.
+const AlgorithmVersion = "redact-v4"
 
 // Fingerprint binds text to the redacted bytes a model would receive under
 // the current redaction algorithm, with each marker's digest elided (see

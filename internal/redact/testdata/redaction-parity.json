@@ -1,0 +1,1456 @@
+{
+  "about": "Shared redaction vectors for trace-cli and trace-brain. cli is trace-cli's output, brain is trace-brain's where it differs (trace-brain's supplement only masks more). Marker digests are elided (redact.Canonical). secrets must not appear in either output; brain_secrets only trace-brain masks (candidates to add to trace-cli). Generated from trace-cli 29de8990c42b14d686a836ead1eaaebe6f6f98f8.",
+  "trace_cli_commit": "29de8990c42b14d686a836ead1eaaebe6f6f98f8",
+  "trace_cli_redact_go_sha256": "a15270978a053ef9c8cd001b9a225279f852e98928a1b96d7985c08b7d7bf920",
+  "vectors": [
+    {
+      "name": "Google API key/bare",
+      "input": "A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1",
+      "secrets": [
+        "A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1"
+      ],
+      "cli": "⟨redacted:google-api-key⟩"
+    },
+    {
+      "name": "Google API key/prose",
+      "input": "please use A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1 for the deploy",
+      "secrets": [
+        "A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1"
+      ],
+      "cli": "please use ⟨redacted:google-api-key⟩ for the deploy"
+    },
+    {
+      "name": "Google API key/code",
+      "input": "client := New(\"A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1\")",
+      "secrets": [
+        "A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1"
+      ],
+      "cli": "client := New(\"⟨redacted:google-api-key⟩\")"
+    },
+    {
+      "name": "Google API key/yaml",
+      "input": "value: A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1\nnext: 1",
+      "secrets": [
+        "A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1"
+      ],
+      "cli": "value: ⟨redacted:google-api-key⟩\nnext: 1"
+    },
+    {
+      "name": "Google API key/glued after digit",
+      "input": "use build7A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1 now",
+      "secrets": [
+        "A\u0049zaSy9_-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1"
+      ],
+      "cli": "use build7⟨redacted:google-api-key⟩ now"
+    },
+    {
+      "name": "GitLab personal token/bare",
+      "input": "g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ",
+      "secrets": [
+        "g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ"
+      ],
+      "cli": "⟨redacted:gitlab-token⟩"
+    },
+    {
+      "name": "GitLab personal token/prose",
+      "input": "please use g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ for the deploy",
+      "secrets": [
+        "g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ"
+      ],
+      "cli": "please use ⟨redacted:gitlab-token⟩ for the deploy"
+    },
+    {
+      "name": "GitLab personal token/code",
+      "input": "client := New(\"g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ\")",
+      "secrets": [
+        "g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ"
+      ],
+      "cli": "client := New(\"⟨redacted:gitlab-token⟩\")"
+    },
+    {
+      "name": "GitLab personal token/yaml",
+      "input": "value: g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ\nnext: 1",
+      "secrets": [
+        "g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ"
+      ],
+      "cli": "value: ⟨redacted:gitlab-token⟩\nnext: 1"
+    },
+    {
+      "name": "GitLab personal token/glued after digit",
+      "input": "use build7g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ now",
+      "secrets": [
+        "g\u006cpat-aB3dE5fG7hJ9kL2mN4pQ"
+      ],
+      "cli": "use build7⟨redacted:gitlab-token⟩ now"
+    },
+    {
+      "name": "GitLab deploy token/bare",
+      "input": "g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8",
+      "secrets": [
+        "g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "⟨redacted:gitlab-token⟩"
+    },
+    {
+      "name": "GitLab deploy token/prose",
+      "input": "please use g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8 for the deploy",
+      "secrets": [
+        "g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "please use ⟨redacted:gitlab-token⟩ for the deploy"
+    },
+    {
+      "name": "GitLab deploy token/code",
+      "input": "client := New(\"g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8\")",
+      "secrets": [
+        "g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "client := New(\"⟨redacted:gitlab-token⟩\")"
+    },
+    {
+      "name": "GitLab deploy token/yaml",
+      "input": "value: g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8\nnext: 1",
+      "secrets": [
+        "g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "value: ⟨redacted:gitlab-token⟩\nnext: 1"
+    },
+    {
+      "name": "GitLab deploy token/glued after digit",
+      "input": "use build7g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8 now",
+      "secrets": [
+        "g\u006cdt-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "use build7⟨redacted:gitlab-token⟩ now"
+    },
+    {
+      "name": "npm token/bare",
+      "input": "n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d",
+      "secrets": [
+        "n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "⟨redacted:npm-token⟩"
+    },
+    {
+      "name": "npm token/prose",
+      "input": "please use n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d for the deploy",
+      "secrets": [
+        "n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "please use ⟨redacted:npm-token⟩ for the deploy"
+    },
+    {
+      "name": "npm token/code",
+      "input": "client := New(\"n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d\")",
+      "secrets": [
+        "n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "client := New(\"⟨redacted:npm-token⟩\")"
+    },
+    {
+      "name": "npm token/yaml",
+      "input": "value: n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d\nnext: 1",
+      "secrets": [
+        "n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "value: ⟨redacted:npm-token⟩\nnext: 1"
+    },
+    {
+      "name": "npm token/glued after digit",
+      "input": "use build7n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d now",
+      "secrets": [
+        "n\u0070m_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "use build7⟨redacted:npm-token⟩ now"
+    },
+    {
+      "name": "Hugging Face token/bare",
+      "input": "h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB",
+      "secrets": [
+        "h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "⟨redacted:huggingface-token⟩"
+    },
+    {
+      "name": "Hugging Face token/prose",
+      "input": "please use h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB for the deploy",
+      "secrets": [
+        "h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "please use ⟨redacted:huggingface-token⟩ for the deploy"
+    },
+    {
+      "name": "Hugging Face token/code",
+      "input": "client := New(\"h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB\")",
+      "secrets": [
+        "h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "client := New(\"⟨redacted:huggingface-token⟩\")"
+    },
+    {
+      "name": "Hugging Face token/yaml",
+      "input": "value: h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB\nnext: 1",
+      "secrets": [
+        "h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "value: ⟨redacted:huggingface-token⟩\nnext: 1"
+    },
+    {
+      "name": "Hugging Face token/glued after digit",
+      "input": "use build7h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB now",
+      "secrets": [
+        "h\u0066_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "use build7⟨redacted:huggingface-token⟩ now"
+    },
+    {
+      "name": "Slack bot token/bare",
+      "input": "x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8",
+      "secrets": [
+        "x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "⟨redacted:slack-token⟩"
+    },
+    {
+      "name": "Slack bot token/prose",
+      "input": "please use x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8 for the deploy",
+      "secrets": [
+        "x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "please use ⟨redacted:slack-token⟩ for the deploy"
+    },
+    {
+      "name": "Slack bot token/code",
+      "input": "client := New(\"x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8\")",
+      "secrets": [
+        "x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "client := New(\"⟨redacted:slack-token⟩\")"
+    },
+    {
+      "name": "Slack bot token/yaml",
+      "input": "value: x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8\nnext: 1",
+      "secrets": [
+        "x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "value: ⟨redacted:slack-token⟩\nnext: 1"
+    },
+    {
+      "name": "Slack bot token/glued after digit",
+      "input": "use build7x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8 now",
+      "secrets": [
+        "x\u006fxb-123456789012-1234567890123-aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "use build7⟨redacted:slack-token⟩ now"
+    },
+    {
+      "name": "Slack app token/bare",
+      "input": "x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f",
+      "secrets": [
+        "x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "⟨redacted:slack-token⟩"
+    },
+    {
+      "name": "Slack app token/prose",
+      "input": "please use x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f for the deploy",
+      "secrets": [
+        "x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "please use ⟨redacted:slack-token⟩ for the deploy"
+    },
+    {
+      "name": "Slack app token/code",
+      "input": "client := New(\"x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f\")",
+      "secrets": [
+        "x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "client := New(\"⟨redacted:slack-token⟩\")"
+    },
+    {
+      "name": "Slack app token/yaml",
+      "input": "value: x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f\nnext: 1",
+      "secrets": [
+        "x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "value: ⟨redacted:slack-token⟩\nnext: 1"
+    },
+    {
+      "name": "Slack app token/glued after digit",
+      "input": "use build7x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f now",
+      "secrets": [
+        "x\u0061pp-1-A01234ABCDE-1234567890123-3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "use build7⟨redacted:slack-token⟩ now"
+    },
+    {
+      "name": "Slack webhook/bare",
+      "input": "https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8",
+      "secrets": [
+        "https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "⟨redacted:slack-webhook⟩"
+    },
+    {
+      "name": "Slack webhook/prose",
+      "input": "please use https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8 for the deploy",
+      "secrets": [
+        "https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "please use ⟨redacted:slack-webhook⟩ for the deploy"
+    },
+    {
+      "name": "Slack webhook/code",
+      "input": "client := New(\"https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8\")",
+      "secrets": [
+        "https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "client := New(\"⟨redacted:slack-webhook⟩\")"
+    },
+    {
+      "name": "Slack webhook/yaml",
+      "input": "value: https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8\nnext: 1",
+      "secrets": [
+        "https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "value: ⟨redacted:slack-webhook⟩\nnext: 1"
+    },
+    {
+      "name": "Slack webhook/glued after digit",
+      "input": "use build7https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8 now",
+      "secrets": [
+        "https://h\u006foks.slack.com/services/T00000000/B00000000/aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "use build7⟨redacted:slack-webhook⟩ now"
+    },
+    {
+      "name": "SendGrid key/bare",
+      "input": "S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ",
+      "secrets": [
+        "S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ"
+      ],
+      "cli": "⟨redacted:sendgrid-key⟩"
+    },
+    {
+      "name": "SendGrid key/prose",
+      "input": "please use S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ for the deploy",
+      "secrets": [
+        "S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ"
+      ],
+      "cli": "please use ⟨redacted:sendgrid-key⟩ for the deploy"
+    },
+    {
+      "name": "SendGrid key/code",
+      "input": "client := New(\"S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ\")",
+      "secrets": [
+        "S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ"
+      ],
+      "cli": "client := New(\"⟨redacted:sendgrid-key⟩\")"
+    },
+    {
+      "name": "SendGrid key/yaml",
+      "input": "value: S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ\nnext: 1",
+      "secrets": [
+        "S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ"
+      ],
+      "cli": "value: ⟨redacted:sendgrid-key⟩\nnext: 1"
+    },
+    {
+      "name": "SendGrid key/glued after digit",
+      "input": "use build7S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ now",
+      "secrets": [
+        "S\u0047.aB3dE5fG7hJ9kL2mN4pQ6r.aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ"
+      ],
+      "cli": "use build7⟨redacted:sendgrid-key⟩ now"
+    },
+    {
+      "name": "DigitalOcean token/bare",
+      "input": "d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f",
+      "secrets": [
+        "d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "⟨redacted:digitalocean-token⟩"
+    },
+    {
+      "name": "DigitalOcean token/prose",
+      "input": "please use d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f for the deploy",
+      "secrets": [
+        "d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "please use ⟨redacted:digitalocean-token⟩ for the deploy"
+    },
+    {
+      "name": "DigitalOcean token/code",
+      "input": "client := New(\"d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f\")",
+      "secrets": [
+        "d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "client := New(\"⟨redacted:digitalocean-token⟩\")"
+    },
+    {
+      "name": "DigitalOcean token/yaml",
+      "input": "value: d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f\nnext: 1",
+      "secrets": [
+        "d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "value: ⟨redacted:digitalocean-token⟩\nnext: 1"
+    },
+    {
+      "name": "DigitalOcean token/glued after digit",
+      "input": "use build7d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f now",
+      "secrets": [
+        "d\u006fp_v1_3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "use build7⟨redacted:digitalocean-token⟩ now"
+    },
+    {
+      "name": "Stripe live secret key/bare",
+      "input": "s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8",
+      "secrets": [
+        "s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "⟨redacted:stripe-key⟩"
+    },
+    {
+      "name": "Stripe live secret key/prose",
+      "input": "please use s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8 for the deploy",
+      "secrets": [
+        "s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "please use ⟨redacted:stripe-key⟩ for the deploy"
+    },
+    {
+      "name": "Stripe live secret key/code",
+      "input": "client := New(\"s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8\")",
+      "secrets": [
+        "s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "client := New(\"⟨redacted:stripe-key⟩\")"
+    },
+    {
+      "name": "Stripe live secret key/yaml",
+      "input": "value: s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8\nnext: 1",
+      "secrets": [
+        "s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "value: ⟨redacted:stripe-key⟩\nnext: 1"
+    },
+    {
+      "name": "Stripe live secret key/glued after digit",
+      "input": "use build7s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8 now",
+      "secrets": [
+        "s\u006b_live_aB3dE5fG7hJ9kL2mN4pQ6rS8"
+      ],
+      "cli": "use build7⟨redacted:stripe-key⟩ now"
+    },
+    {
+      "name": "Stripe webhook secret/bare",
+      "input": "w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY",
+      "secrets": [
+        "w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY"
+      ],
+      "cli": "⟨redacted:stripe-key⟩"
+    },
+    {
+      "name": "Stripe webhook secret/prose",
+      "input": "please use w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY for the deploy",
+      "secrets": [
+        "w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY"
+      ],
+      "cli": "please use ⟨redacted:stripe-key⟩ for the deploy"
+    },
+    {
+      "name": "Stripe webhook secret/code",
+      "input": "client := New(\"w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY\")",
+      "secrets": [
+        "w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY"
+      ],
+      "cli": "client := New(\"⟨redacted:stripe-key⟩\")"
+    },
+    {
+      "name": "Stripe webhook secret/yaml",
+      "input": "value: w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY\nnext: 1",
+      "secrets": [
+        "w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY"
+      ],
+      "cli": "value: ⟨redacted:stripe-key⟩\nnext: 1"
+    },
+    {
+      "name": "Stripe webhook secret/glued after digit",
+      "input": "use build7w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY now",
+      "secrets": [
+        "w\u0068sec_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY"
+      ],
+      "cli": "use build7⟨redacted:stripe-key⟩ now"
+    },
+    {
+      "name": "Anthropic key/bare",
+      "input": "s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG",
+      "secrets": [
+        "s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "⟨redacted:api-key⟩"
+    },
+    {
+      "name": "Anthropic key/prose",
+      "input": "please use s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG for the deploy",
+      "secrets": [
+        "s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "please use ⟨redacted:api-key⟩ for the deploy"
+    },
+    {
+      "name": "Anthropic key/code",
+      "input": "client := New(\"s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG\")",
+      "secrets": [
+        "s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "client := New(\"⟨redacted:api-key⟩\")"
+    },
+    {
+      "name": "Anthropic key/yaml",
+      "input": "value: s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG\nnext: 1",
+      "secrets": [
+        "s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "value: ⟨redacted:api-key⟩\nnext: 1"
+    },
+    {
+      "name": "Anthropic key/glued after digit",
+      "input": "use build7s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG now",
+      "secrets": [
+        "s\u006b-ant-api03-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "use build7⟨redacted:api-key⟩ now"
+    },
+    {
+      "name": "OpenAI project key/bare",
+      "input": "s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m",
+      "secrets": [
+        "s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m"
+      ],
+      "cli": "⟨redacted:api-key⟩"
+    },
+    {
+      "name": "OpenAI project key/prose",
+      "input": "please use s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m for the deploy",
+      "secrets": [
+        "s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m"
+      ],
+      "cli": "please use ⟨redacted:api-key⟩ for the deploy"
+    },
+    {
+      "name": "OpenAI project key/code",
+      "input": "client := New(\"s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m\")",
+      "secrets": [
+        "s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m"
+      ],
+      "cli": "client := New(\"⟨redacted:api-key⟩\")"
+    },
+    {
+      "name": "OpenAI project key/yaml",
+      "input": "value: s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m\nnext: 1",
+      "secrets": [
+        "s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m"
+      ],
+      "cli": "value: ⟨redacted:api-key⟩\nnext: 1"
+    },
+    {
+      "name": "OpenAI project key/glued after digit",
+      "input": "use build7s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m now",
+      "secrets": [
+        "s\u006b-proj-aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2m"
+      ],
+      "cli": "use build7⟨redacted:api-key⟩ now"
+    },
+    {
+      "name": "Twilio API key/bare",
+      "input": "S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f",
+      "secrets": [
+        "S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "⟨redacted:twilio-key⟩"
+    },
+    {
+      "name": "Twilio API key/prose",
+      "input": "please use S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f for the deploy",
+      "secrets": [
+        "S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "please use ⟨redacted:twilio-key⟩ for the deploy"
+    },
+    {
+      "name": "Twilio API key/code",
+      "input": "client := New(\"S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f\")",
+      "secrets": [
+        "S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "client := New(\"⟨redacted:twilio-key⟩\")"
+    },
+    {
+      "name": "Twilio API key/yaml",
+      "input": "value: S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f\nnext: 1",
+      "secrets": [
+        "S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "value: ⟨redacted:twilio-key⟩\nnext: 1"
+    },
+    {
+      "name": "Twilio API key/glued after digit",
+      "input": "use build7S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f now",
+      "secrets": [
+        "S\u004b3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "use build7⟨redacted:twilio-key⟩ now"
+    },
+    {
+      "name": "Shopify access token/bare",
+      "input": "s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f",
+      "secrets": [
+        "s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "⟨redacted:shopify-token⟩"
+    },
+    {
+      "name": "Shopify access token/prose",
+      "input": "please use s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f for the deploy",
+      "secrets": [
+        "s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "please use ⟨redacted:shopify-token⟩ for the deploy"
+    },
+    {
+      "name": "Shopify access token/code",
+      "input": "client := New(\"s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f\")",
+      "secrets": [
+        "s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "client := New(\"⟨redacted:shopify-token⟩\")"
+    },
+    {
+      "name": "Shopify access token/yaml",
+      "input": "value: s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f\nnext: 1",
+      "secrets": [
+        "s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "value: ⟨redacted:shopify-token⟩\nnext: 1"
+    },
+    {
+      "name": "Shopify access token/glued after digit",
+      "input": "use build7s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f now",
+      "secrets": [
+        "s\u0068pat_3f9a8c2e71d64b0f3f9a8c2e71d64b0f"
+      ],
+      "cli": "use build7⟨redacted:shopify-token⟩ now"
+    },
+    {
+      "name": "PyPI token/bare",
+      "input": "p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v",
+      "secrets": [
+        "p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v"
+      ],
+      "cli": "⟨redacted:pypi-token⟩"
+    },
+    {
+      "name": "PyPI token/prose",
+      "input": "please use p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v for the deploy",
+      "secrets": [
+        "p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v"
+      ],
+      "cli": "please use ⟨redacted:pypi-token⟩ for the deploy"
+    },
+    {
+      "name": "PyPI token/code",
+      "input": "client := New(\"p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v\")",
+      "secrets": [
+        "p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v"
+      ],
+      "cli": "client := New(\"⟨redacted:pypi-token⟩\")"
+    },
+    {
+      "name": "PyPI token/yaml",
+      "input": "value: p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v\nnext: 1",
+      "secrets": [
+        "p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v"
+      ],
+      "cli": "value: ⟨redacted:pypi-token⟩\nnext: 1"
+    },
+    {
+      "name": "PyPI token/glued after digit",
+      "input": "use build7p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v now",
+      "secrets": [
+        "p\u0079pi-AgEIcHlwaS5vcmcaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0v"
+      ],
+      "cli": "use build7⟨redacted:pypi-token⟩ now"
+    },
+    {
+      "name": "Azure AD client secret/bare",
+      "input": "abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB",
+      "secrets": [
+        "abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "⟨redacted:azure-client-secret⟩"
+    },
+    {
+      "name": "Azure AD client secret/prose",
+      "input": "please use abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB for the deploy",
+      "secrets": [
+        "abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "please use ⟨redacted:azure-client-secret⟩ for the deploy"
+    },
+    {
+      "name": "Azure AD client secret/code",
+      "input": "client := New(\"abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB\")",
+      "secrets": [
+        "abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "client := New(\"⟨redacted:azure-client-secret⟩\")"
+    },
+    {
+      "name": "Azure AD client secret/yaml",
+      "input": "value: abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB\nnext: 1",
+      "secrets": [
+        "abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "value: ⟨redacted:azure-client-secret⟩\nnext: 1"
+    },
+    {
+      "name": "Azure AD client secret/glued after digit",
+      "input": "use build7abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB now",
+      "secrets": [
+        "abc8Q\u007eaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB"
+      ],
+      "cli": "use build7⟨redacted:azure-client-secret⟩ now"
+    },
+    {
+      "name": "Atlassian API token/bare",
+      "input": "A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU",
+      "secrets": [
+        "A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU"
+      ],
+      "cli": "⟨redacted:atlassian-token⟩"
+    },
+    {
+      "name": "Atlassian API token/prose",
+      "input": "please use A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU for the deploy",
+      "secrets": [
+        "A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU"
+      ],
+      "cli": "please use ⟨redacted:atlassian-token⟩ for the deploy"
+    },
+    {
+      "name": "Atlassian API token/code",
+      "input": "client := New(\"A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU\")",
+      "secrets": [
+        "A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU"
+      ],
+      "cli": "client := New(\"⟨redacted:atlassian-token⟩\")"
+    },
+    {
+      "name": "Atlassian API token/yaml",
+      "input": "value: A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU\nnext: 1",
+      "secrets": [
+        "A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU"
+      ],
+      "cli": "value: ⟨redacted:atlassian-token⟩\nnext: 1"
+    },
+    {
+      "name": "Atlassian API token/glued after digit",
+      "input": "use build7A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU now",
+      "secrets": [
+        "A\u0054ATT3aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG7hJ9kL2mN4pQ6rS8tU"
+      ],
+      "cli": "use build7⟨redacted:atlassian-token⟩ now"
+    },
+    {
+      "name": "GitHub token/bare",
+      "input": "g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d",
+      "secrets": [
+        "g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "⟨redacted:github-token⟩"
+    },
+    {
+      "name": "GitHub token/prose",
+      "input": "please use g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d for the deploy",
+      "secrets": [
+        "g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "please use ⟨redacted:github-token⟩ for the deploy"
+    },
+    {
+      "name": "GitHub token/code",
+      "input": "client := New(\"g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d\")",
+      "secrets": [
+        "g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "client := New(\"⟨redacted:github-token⟩\")"
+    },
+    {
+      "name": "GitHub token/yaml",
+      "input": "value: g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d\nnext: 1",
+      "secrets": [
+        "g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "value: ⟨redacted:github-token⟩\nnext: 1"
+    },
+    {
+      "name": "GitHub token/glued after digit",
+      "input": "use build7g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d now",
+      "secrets": [
+        "g\u0068p_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3d"
+      ],
+      "cli": "use build7⟨redacted:github-token⟩ now"
+    },
+    {
+      "name": "GitHub fine-grained token/bare",
+      "input": "g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG",
+      "secrets": [
+        "g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "⟨redacted:github-token⟩"
+    },
+    {
+      "name": "GitHub fine-grained token/prose",
+      "input": "please use g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG for the deploy",
+      "secrets": [
+        "g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "please use ⟨redacted:github-token⟩ for the deploy"
+    },
+    {
+      "name": "GitHub fine-grained token/code",
+      "input": "client := New(\"g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG\")",
+      "secrets": [
+        "g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "client := New(\"⟨redacted:github-token⟩\")"
+    },
+    {
+      "name": "GitHub fine-grained token/yaml",
+      "input": "value: g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG\nnext: 1",
+      "secrets": [
+        "g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "value: ⟨redacted:github-token⟩\nnext: 1"
+    },
+    {
+      "name": "GitHub fine-grained token/glued after digit",
+      "input": "use build7g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG now",
+      "secrets": [
+        "g\u0069thub_pat_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xYaB3dE5fG"
+      ],
+      "cli": "use build7⟨redacted:github-token⟩ now"
+    },
+    {
+      "name": "AWS access key/bare",
+      "input": "A\u004bIAABCDEFGHIJKLMNOP",
+      "secrets": [
+        "A\u004bIAABCDEFGHIJKLMNOP"
+      ],
+      "cli": "⟨redacted:aws-key⟩"
+    },
+    {
+      "name": "AWS access key/prose",
+      "input": "please use A\u004bIAABCDEFGHIJKLMNOP for the deploy",
+      "secrets": [
+        "A\u004bIAABCDEFGHIJKLMNOP"
+      ],
+      "cli": "please use ⟨redacted:aws-key⟩ for the deploy"
+    },
+    {
+      "name": "AWS access key/code",
+      "input": "client := New(\"A\u004bIAABCDEFGHIJKLMNOP\")",
+      "secrets": [
+        "A\u004bIAABCDEFGHIJKLMNOP"
+      ],
+      "cli": "client := New(\"⟨redacted:aws-key⟩\")"
+    },
+    {
+      "name": "AWS access key/yaml",
+      "input": "value: A\u004bIAABCDEFGHIJKLMNOP\nnext: 1",
+      "secrets": [
+        "A\u004bIAABCDEFGHIJKLMNOP"
+      ],
+      "cli": "value: ⟨redacted:aws-key⟩\nnext: 1"
+    },
+    {
+      "name": "AWS access key/glued after digit",
+      "input": "use build7A\u004bIAABCDEFGHIJKLMNOP now",
+      "secrets": [
+        "A\u004bIAABCDEFGHIJKLMNOP"
+      ],
+      "cli": "use build7⟨redacted:aws-key⟩ now"
+    },
+    {
+      "name": "JWT/bare",
+      "input": "e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9",
+      "secrets": [
+        "e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9"
+      ],
+      "cli": "⟨redacted:jwt⟩"
+    },
+    {
+      "name": "JWT/prose",
+      "input": "please use e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9 for the deploy",
+      "secrets": [
+        "e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9"
+      ],
+      "cli": "please use ⟨redacted:jwt⟩ for the deploy"
+    },
+    {
+      "name": "JWT/code",
+      "input": "client := New(\"e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9\")",
+      "secrets": [
+        "e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9"
+      ],
+      "cli": "client := New(\"⟨redacted:jwt⟩\")"
+    },
+    {
+      "name": "JWT/yaml",
+      "input": "value: e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9\nnext: 1",
+      "secrets": [
+        "e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9"
+      ],
+      "cli": "value: ⟨redacted:jwt⟩\nnext: 1"
+    },
+    {
+      "name": "JWT/glued after digit",
+      "input": "use build7e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9 now",
+      "secrets": [
+        "e\u0079JaB3dE5fG7hJ9.e\u0079JaB3dE5fG7hJ9.aB3dE5fG7hJ9"
+      ],
+      "cli": "use build7⟨redacted:jwt⟩ now"
+    },
+    {
+      "name": "RSA private key/bare",
+      "input": "-----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY-----",
+      "secrets": [
+        "-----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY-----"
+      ],
+      "cli": "⟨redacted:private-key⟩"
+    },
+    {
+      "name": "RSA private key/prose",
+      "input": "please use -----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY----- for the deploy",
+      "secrets": [
+        "-----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY-----"
+      ],
+      "cli": "please use ⟨redacted:private-key⟩ for the deploy"
+    },
+    {
+      "name": "RSA private key/code",
+      "input": "client := New(\"-----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY-----\")",
+      "secrets": [
+        "-----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY-----"
+      ],
+      "cli": "client := New(\"⟨redacted:private-key⟩\")"
+    },
+    {
+      "name": "RSA private key/yaml",
+      "input": "value: -----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY-----\nnext: 1",
+      "secrets": [
+        "-----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY-----"
+      ],
+      "cli": "value: ⟨redacted:private-key⟩\nnext: 1"
+    },
+    {
+      "name": "RSA private key/glued after digit",
+      "input": "use build7-----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY----- now",
+      "secrets": [
+        "-----BEGIN RSA P\u0052IVATE KEY-----\nMIIEow\n-----END RSA P\u0052IVATE KEY-----"
+      ],
+      "cli": "use build7⟨redacted:private-key⟩ now"
+    },
+    {
+      "name": "OpenSSH private key/bare",
+      "input": "-----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY-----",
+      "secrets": [
+        "-----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY-----"
+      ],
+      "cli": "⟨redacted:private-key⟩"
+    },
+    {
+      "name": "OpenSSH private key/prose",
+      "input": "please use -----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY----- for the deploy",
+      "secrets": [
+        "-----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY-----"
+      ],
+      "cli": "please use ⟨redacted:private-key⟩ for the deploy"
+    },
+    {
+      "name": "OpenSSH private key/code",
+      "input": "client := New(\"-----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY-----\")",
+      "secrets": [
+        "-----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY-----"
+      ],
+      "cli": "client := New(\"⟨redacted:private-key⟩\")"
+    },
+    {
+      "name": "OpenSSH private key/yaml",
+      "input": "value: -----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY-----\nnext: 1",
+      "secrets": [
+        "-----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY-----"
+      ],
+      "cli": "value: ⟨redacted:private-key⟩\nnext: 1"
+    },
+    {
+      "name": "OpenSSH private key/glued after digit",
+      "input": "use build7-----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY----- now",
+      "secrets": [
+        "-----BEGIN OPENSSH P\u0052IVATE KEY-----\nb3Blbn\n-----END OPENSSH P\u0052IVATE KEY-----"
+      ],
+      "cli": "use build7⟨redacted:private-key⟩ now"
+    },
+    {
+      "name": "PGP private key/bare",
+      "input": "-----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK-----",
+      "secrets": [
+        "-----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK-----"
+      ],
+      "cli": "⟨redacted:private-key⟩"
+    },
+    {
+      "name": "PGP private key/prose",
+      "input": "please use -----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK----- for the deploy",
+      "secrets": [
+        "-----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK-----"
+      ],
+      "cli": "please use ⟨redacted:private-key⟩ for the deploy"
+    },
+    {
+      "name": "PGP private key/code",
+      "input": "client := New(\"-----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK-----\")",
+      "secrets": [
+        "-----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK-----"
+      ],
+      "cli": "client := New(\"⟨redacted:private-key⟩\")"
+    },
+    {
+      "name": "PGP private key/yaml",
+      "input": "value: -----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK-----\nnext: 1",
+      "secrets": [
+        "-----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK-----"
+      ],
+      "cli": "value: ⟨redacted:private-key⟩\nnext: 1"
+    },
+    {
+      "name": "PGP private key/glued after digit",
+      "input": "use build7-----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK----- now",
+      "secrets": [
+        "-----BEGIN PGP P\u0052IVATE KEY BLOCK-----\nlQOYBF\n-----END PGP P\u0052IVATE KEY BLOCK-----"
+      ],
+      "cli": "use build7⟨redacted:private-key⟩ now"
+    },
+    {
+      "name": "URL password",
+      "input": "postgres://user:password@example.invalid/db",
+      "secrets": [
+        "password@"
+      ],
+      "cli": "⟨redacted:url-password⟩example.invalid/db"
+    },
+    {
+      "name": "URL with an empty user name (redis)",
+      "input": "redis://:p4ssw0rdXYZ@cache.example.invalid:6379/0",
+      "secrets": [
+        "p4ssw0rdXYZ"
+      ],
+      "cli": "⟨redacted:url-password⟩cache.example.invalid:6379/0"
+    },
+    {
+      "name": "URL with an empty user name (postgres)",
+      "input": "connect to postgres://:hunter2pw@db.example.invalid/app",
+      "secrets": [
+        "hunter2pw"
+      ],
+      "cli": "connect to ⟨redacted:url-password⟩db.example.invalid/app"
+    },
+    {
+      "name": "URL with an empty user name in env",
+      "input": "REDIS_URL=redis://:p4ssw0rdXYZ@redis-12345.example.com:12345",
+      "secrets": [
+        "p4ssw0rdXYZ"
+      ],
+      "cli": "REDIS_URL=⟨redacted:url-password⟩redis-12345.example.com:12345"
+    },
+    {
+      "name": "URL with an empty password",
+      "input": "https://user:@example.invalid/path",
+      "cli": "https://user:@example.invalid/path"
+    },
+    {
+      "name": "URL with a port only",
+      "input": "http://localhost:8080/path and http://[::1]:8080/",
+      "cli": "http://localhost:8080/path and http://[::1]:8080/"
+    },
+    {
+      "name": "URL with user only",
+      "input": "ssh://git@example.invalid/repo.git",
+      "cli": "ssh://git@example.invalid/repo.git"
+    },
+    {
+      "name": "env assignment",
+      "input": "API_TOKEN=abcdefghijklmnopqrstuvwxyz012345",
+      "secrets": [
+        "abcdefghijklmnopqrstuvwxyz012345"
+      ],
+      "cli": "API_TOKEN=⟨redacted:env⟩"
+    },
+    {
+      "name": "go short variable declaration",
+      "input": "token := \"3f9a8c2e71d64b0f9e5a2c7d18b4e6f0\"",
+      "secrets": [
+        "3f9a8c2e71d64b0f9e5a2c7d18b4e6f0"
+      ],
+      "cli": "token := \"⟨redacted:env⟩\""
+    },
+    {
+      "name": "hash rocket",
+      "input": ":password => \"Summer2024!\"",
+      "secrets": [
+        "Summer2024!"
+      ],
+      "cli": ":password => \"⟨redacted:env⟩\""
+    },
+    {
+      "name": "strict inequality",
+      "input": "if (secret !== 'Summer2024!') {",
+      "secrets": [
+        "Summer2024!"
+      ],
+      "cli": "if (secret !== '⟨redacted:env⟩') {"
+    },
+    {
+      "name": "quoted name in prose",
+      "input": "log in with {\"username\": \"admin\", \"password\": \"Summer2024!\"}",
+      "secrets": [
+        "Summer2024!"
+      ],
+      "cli": "log in with {\"username\": \"admin\", \"password\": \"⟨redacted:env⟩\"}"
+    },
+    {
+      "name": "quoted value with spaces",
+      "input": "DB_PASSWORD=\"correct horse battery staple\"",
+      "secrets": [
+        "correct horse battery staple"
+      ],
+      "cli": "DB_PASSWORD=\"⟨redacted:env⟩\""
+    },
+    {
+      "name": "single-quoted name and value",
+      "input": "{'api_key': 'open sesame'}",
+      "secrets": [
+        "open sesame"
+      ],
+      "cli": "{'api_key': '⟨redacted:env⟩'}"
+    },
+    {
+      "name": "assignment inside a string literal",
+      "input": "exec(\"API_TOKEN=abc123\")",
+      "secrets": [
+        "abc123"
+      ],
+      "cli": "exec(\"API_TOKEN=⟨redacted:env⟩\")"
+    },
+    {
+      "name": "empty comparison",
+      "input": "if token != \"\" {",
+      "cli": "if token != \"\" {"
+    },
+    {
+      "name": "comparison with an identifier",
+      "input": "if token != nil {",
+      "cli": "if token != nil {"
+    },
+    {
+      "name": "arrow function",
+      "input": "keys.map(key => key.id)",
+      "cli": "keys.map(key => key.id)"
+    },
+    {
+      "name": "quoted name with null",
+      "input": "{\"password\": null}",
+      "cli": "{\"password\": null}"
+    },
+    {
+      "name": "quoted name with a number",
+      "input": "\"max_tokens\": 4096",
+      "cli": "\"max_tokens\": 4096"
+    },
+    {
+      "name": "quoted name not ending in a secret word",
+      "input": "{\"token_type\": \"bearer\"}",
+      "cli": "{\"token_type\": \"bearer\"}"
+    },
+    {
+      "name": "escaped password",
+      "input": "{\\\"username\\\": \\\"admin\\\", \\\"password\\\": \\\"hunter2\\\"}",
+      "secrets": [
+        "hunter2"
+      ],
+      "cli": "{\\\"username\\\": \\\"admin\\\", \\\"password\\\": \\\"⟨redacted:env⟩\\\"}"
+    },
+    {
+      "name": "double escaped token",
+      "input": "{\\\\\\\"access_token\\\\\\\": \\\\\\\"abc123\\\\\\\"}",
+      "secrets": [
+        "abc123"
+      ],
+      "cli": "{\\\\\\\"access_token\\\\\\\": \\\\\\\"⟨redacted:env⟩\\\\\\\"}"
+    },
+    {
+      "name": "tool call arguments",
+      "input": "{\"command\":\"curl -d '{\\\"client_secret\\\": \\\"s3cr3t value\\\"}'\"}",
+      "secrets": [
+        "s3cr3t value"
+      ],
+      "cli": "{\"command\":\"curl -d '{\\\"client_secret\\\": \\\"⟨redacted:env⟩\\\"}'\"}"
+    },
+    {
+      "name": "escaped null",
+      "input": "{\\\"password\\\": null}",
+      "cli": "{\\\"password\\\": null}"
+    },
+    {
+      "name": "bare value starting with a backslash",
+      "input": "export DB_PASSWORD=\\$hunter\\$two",
+      "secrets": [
+        "hunter\\$two"
+      ],
+      "cli": "export DB_PASSWORD=⟨redacted:env⟩"
+    },
+    {
+      "name": "bearer header",
+      "input": "curl -H \"Authorization: Bearer 3f9a8c2e71d64b0f9e5a2c7d18b4e6f0\" https://example.com/v1/items",
+      "secrets": [
+        "3f9a8c2e71d64b0f9e5a2c7d18b4e6f0"
+      ],
+      "cli": "curl -H \"⟨redacted:auth-header⟩\" https://example.com/v1/items"
+    },
+    {
+      "name": "basic header",
+      "input": "Authorization: Basic YWRtaW46aHVudGVyMmh1bnRlcjI=",
+      "secrets": [
+        "YWRtaW46aHVudGVyMmh1bnRlcjI="
+      ],
+      "cli": "⟨redacted:auth-header⟩"
+    },
+    {
+      "name": "header set in code",
+      "input": "req.Header.Set(\"Authorization\", \"Bearer 3f9a8c2e71d64b0f9e5a2c7d18b4e6f0\")",
+      "secrets": [
+        "3f9a8c2e71d64b0f9e5a2c7d18b4e6f0"
+      ],
+      "cli": "req.Header.Set(\"⟨redacted:auth-header⟩\")"
+    },
+    {
+      "name": "bearer outside an Authorization header",
+      "input": "curl -H \"X-Upstream: Bearer 9Qm2Lx7Rt4Vb8Nc1Zp6Hs3Wd5Kf0Jg2Y\"",
+      "brain_secrets": [
+        "9Qm2Lx7Rt4Vb8Nc1Zp6Hs3Wd5Kf0Jg2Y"
+      ],
+      "cli": "curl -H \"X-Upstream: Bearer 9Qm2Lx7Rt4Vb8Nc1Zp6Hs3Wd5Kf0Jg2Y\"",
+      "brain": "curl -H \"X-Upstream: ⟨redacted:bearer-token⟩\""
+    },
+    {
+      "name": "bot authorization",
+      "input": "Authorization: Bot MTIzNDU2Nzg5MDEyMzQ1Njc4.GhIjKl",
+      "brain_secrets": [
+        "MTIzNDU2Nzg5MDEyMzQ1Njc4"
+      ],
+      "cli": "Authorization: Bot MTIzNDU2Nzg5MDEyMzQ1Njc4.GhIjKl",
+      "brain": "⟨redacted:authorization⟩"
+    },
+    {
+      "name": "prose about a bearer",
+      "input": "the bearer of bad news",
+      "cli": "the bearer of bad news"
+    },
+    {
+      "name": "header placeholder",
+      "input": "Send an Authorization: Bearer token header, or \"Authorization: Bearer $TOKEN\".",
+      "cli": "Send an Authorization: Bearer token header, or \"Authorization: Bearer $TOKEN\"."
+    },
+    {
+      "name": "header scheme in prose",
+      "input": "The Authorization: Bearer authentication flow is in RFC 6750.",
+      "cli": "The Authorization: Bearer authentication flow is in RFC 6750.",
+      "brain": "The ⟨redacted:authorization⟩ flow is in RFC 6750."
+    },
+    {
+      "name": "entropy in key context",
+      "input": "api value 7dF2aQ9mR4xT8vL1pN6cY3zB5kH0sW2u",
+      "secrets": [
+        "7dF2aQ9mR4xT8vL1pN6cY3zB5kH0sW2u"
+      ],
+      "cli": "api value ⟨redacted:entropy⟩"
+    },
+    {
+      "name": "unicode folded key context",
+      "input": "ſecret value 7dF2aQ9mR4xT8vL1pN6cY3zB5kH0sW2u",
+      "secrets": [
+        "7dF2aQ9mR4xT8vL1pN6cY3zB5kH0sW2u"
+      ],
+      "cli": "ſecret value ⟨redacted:entropy⟩"
+    },
+    {
+      "name": "12 character secret in key context",
+      "input": "the key is aB3xK9mQ2zLp7",
+      "secrets": [
+        "aB3xK9mQ2zLp7"
+      ],
+      "cli": "the key is ⟨redacted:entropy⟩"
+    },
+    {
+      "name": "low entropy key value",
+      "input": "the key is aaaaaaaaaaaa",
+      "cli": "the key is aaaaaaaaaaaa"
+    },
+    {
+      "name": "high entropy without key context",
+      "input": "value aB3xK9mQ2zLp7 here",
+      "cli": "value aB3xK9mQ2zLp7 here"
+    },
+    {
+      "name": "secret after an access key",
+      "input": "A\u004bIAABCDEFGHIJKLMNOP wJalrXUtnFEMI7K9bPxRfiCY",
+      "secrets": [
+        "wJalrXUtnFEMI7K9bPxRfiCY"
+      ],
+      "cli": "⟨redacted:aws-key⟩ ⟨redacted:entropy⟩"
+    },
+    {
+      "name": "bare AWS secret access key",
+      "input": "Ab3Cd5Ef7Gh9Jk1Lm2Np4Qr6Ab3Cd5Ef7Gh9Jk1L",
+      "brain_secrets": [
+        "Ab3Cd5Ef7Gh9Jk1Lm2Np4Qr6Ab3Cd5Ef7Gh9Jk1L"
+      ],
+      "cli": "Ab3Cd5Ef7Gh9Jk1Lm2Np4Qr6Ab3Cd5Ef7Gh9Jk1L",
+      "brain": "⟨redacted:entropy⟩"
+    },
+    {
+      "name": "aws secret key label",
+      "input": "aws secret access key: Ab3Cd5Ef7Gh9Jk1Lm2Np4Qr6Ab3Cd5Ef7Gh9Jk1L",
+      "secrets": [
+        "Ab3Cd5Ef7Gh9Jk1Lm2Np4Qr6Ab3Cd5Ef7Gh9Jk1L"
+      ],
+      "cli": "aws secret access key: ⟨redacted:env⟩"
+    },
+    {
+      "name": "value after a marker-shaped literal",
+      "input": "⟨redacted:env:db4e17ea⟩ abcdefghijklmnopqrst",
+      "brain_secrets": [
+        "abcdefghijklmnopqrst"
+      ],
+      "cli": "⟨redacted:env⟩ abcdefghijklmnopqrst",
+      "brain": "⟨redacted:env⟩ ⟨redacted:entropy⟩"
+    },
+    {
+      "name": "email without context",
+      "input": "user@example.invalid wJalrXUtnFEMI7K9bPxRfiCY",
+      "cli": "user@example.invalid wJalrXUtnFEMI7K9bPxRfiCY"
+    },
+    {
+      "name": "private tag",
+      "input": "keep <private>sensitive note</private> rest",
+      "secrets": [
+        "sensitive note"
+      ],
+      "cli": "keep ⟨redacted:private⟩ rest"
+    },
+    {
+      "name": "multiline private tag",
+      "input": "before\n<PRIVATE>\nline1\nline2\n</PRIVATE>\nafter",
+      "secrets": [
+        "line1"
+      ],
+      "cli": "before\n⟨redacted:private⟩\nafter"
+    },
+    {
+      "name": "non-private tag",
+      "input": "ordinary <div>html</div>",
+      "cli": "ordinary <div>html</div>"
+    },
+    {
+      "name": "negative: commit 0123456789abcdef0123456789abcdef01234567",
+      "input": "commit 0123456789abcdef0123456789abcdef01234567",
+      "cli": "commit 0123456789abcdef0123456789abcdef01234567"
+    },
+    {
+      "name": "negative: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "input": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "cli": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "name": "negative: id 550e8400-e29b-41d4-a716-446655440000",
+      "input": "id 550e8400-e29b-41d4-a716-446655440000",
+      "cli": "id 550e8400-e29b-41d4-a716-446655440000"
+    },
+    {
+      "name": "negative: model = h\u0066_hub_download(repo_id=\"bert-base-uncased\", filename=\"config.json\")",
+      "input": "model = h\u0066_hub_download(repo_id=\"bert-base-uncased\", filename=\"config.json\")",
+      "cli": "model = h\u0066_hub_download(repo_id=\"bert-base-uncased\", filename=\"config.json\")"
+    },
+    {
+      "name": "negative: n\u0070m_config_registry=https://registry.npmjs.org/",
+      "input": "n\u0070m_config_registry=https://registry.npmjs.org/",
+      "cli": "n\u0070m_config_registry=https://registry.npmjs.org/"
+    },
+    {
+      "name": "negative: func (s *Shop) SKU() string { return s.sku }",
+      "input": "func (s *Shop) SKU() string { return s.sku }",
+      "cli": "func (s *Shop) SKU() string { return s.sku }"
+    },
+    {
+      "name": "negative: SKIP_SLOW_TESTS=1 go test ./...",
+      "input": "SKIP_SLOW_TESTS=1 go test ./...",
+      "cli": "SKIP_SLOW_TESTS=1 go test ./..."
+    },
+    {
+      "name": "negative: the g\u006cpat- prefix marks GitLab tokens",
+      "input": "the g\u006cpat- prefix marks GitLab tokens",
+      "cli": "the g\u006cpat- prefix marks GitLab tokens"
+    },
+    {
+      "name": "negative: see https://h\u006foks.slack.com/ for webhooks",
+      "input": "see https://h\u006foks.slack.com/ for webhooks",
+      "cli": "see https://h\u006foks.slack.com/ for webhooks"
+    },
+    {
+      "name": "negative: task-runner and risk-assessment are ordinary words",
+      "input": "task-runner and risk-assessment are ordinary words",
+      "cli": "task-runner and risk-assessment are ordinary words"
+    },
+    {
+      "name": "negative: load_h\u0066_AutoModelForSequenceClassificationLargeV2(path)",
+      "input": "load_h\u0066_AutoModelForSequenceClassificationLargeV2(path)",
+      "cli": "load_h\u0066_AutoModelForSequenceClassificationLargeV2(path)"
+    },
+    {
+      "name": "negative: version v1.26.0 released 2026-11-25",
+      "input": "version v1.26.0 released 2026-11-25",
+      "cli": "version v1.26.0 released 2026-11-25"
+    },
+    {
+      "name": "negative: for i := 0; i < len(items); i++ { total += items[i].Count }",
+      "input": "for i := 0; i < len(items); i++ { total += items[i].Count }",
+      "cli": "for i := 0; i < len(items); i++ { total += items[i].Count }"
+    },
+    {
+      "name": "negative: ordinary request",
+      "input": "ordinary request",
+      "cli": "ordinary request"
+    },
+    {
+      "name": "email with PII redaction",
+      "input": "contact test@example.com",
+      "secrets": [
+        "test@example.com"
+      ],
+      "cli": "contact ⟨redacted:email⟩",
+      "pii": true
+    }
+  ]
+}

@@ -136,3 +136,36 @@ func TestExportCommandMarkdownAndRedaction(t *testing.T) {
 		t.Fatalf("wikilinks export missing obsidian links:\n%s", wiki)
 	}
 }
+
+// A URL with an empty user name must not carry its password into an export,
+// whether the row was written through Remember or by an older release.
+func TestExportRedactsURLPasswordsWithEmptyUserName(t *testing.T) {
+	t.Setenv("TRACE_HOME", t.TempDir())
+	dbFile := filepath.Join(t.TempDir(), "memory.db")
+	db, err := store.Open(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	if err := store.Remember(context.Background(), db, "mem-new", "project", "cache is redis://:pw4redis9@cache.example.invalid:6379", "manual", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO memories(id,scope,content,source,created_at) VALUES(?,?,?,?,?)",
+		"mem-legacy", "project", "db is postgres://:pgpass77@db.example.invalid/app", "legacy", now); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	for _, format := range []string{"md", "json"} {
+		var out bytes.Buffer
+		cmd := newRoot()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"--db", dbFile, "export", "--format", format})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%s: %v (%s)", format, err, &out)
+		}
+		if strings.Contains(out.String(), "pw4redis9") || strings.Contains(out.String(), "pgpass77") || !strings.Contains(out.String(), "redacted:url-password") {
+			t.Fatalf("%s export leaks a URL password:\n%s", format, &out)
+		}
+	}
+}
