@@ -42,3 +42,74 @@ jobs:
         run: go test -race -count=1 -timeout=5m ./...
       - name: Repeat regression checks 100 times
         run: go test -race -count=100 -run 'TestRegression|TestCompanion' -timeout=30m ./...
+  cross-compile:
+    name: Cross-compile (${{ matrix.goos }}/${{ matrix.goarch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: linux
+            goarch: arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: go.sum
+      - name: Build
+        run: go build ./...
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+      - name: Vet (type-checks the tests for the target)
+        run: go vet ./...
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+  windows:
+    name: Windows checks (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: go.sum
+      - name: Verify pure Go build
+        run: go build ./...
+        env:
+          CGO_ENABLED: '0'
+      - name: Vet
+        run: go vet ./...
+      - name: Platform helper tests
+        run: go test -count=1 -timeout=5m ./internal/platform/...
+      - name: Smoke test the binary
+        run: |
+          go build -o trace-brain.exe ./cmd/trace-brain
+          ./trace-brain.exe version | grep '^trace-brain '
+          ./trace-brain.exe --help | grep 'Available Commands:'
+      - name: Memory round trip
+        env:
+          TRACE_HOME: ${{ runner.temp }}\trace-home
+        run: |
+          ./trace-brain.exe --db smoke/memory.db doctor | grep '^trace-brain doctor: ok'
+          ./trace-brain.exe --db smoke/memory.db remember "windows smoke memory" | grep '^remembered '
+          ./trace-brain.exe --db smoke/memory.db recall smoke | grep 'windows smoke memory'
