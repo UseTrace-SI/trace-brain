@@ -133,12 +133,13 @@ func writeFactsText(w io.Writer, result store.FactResults) error {
 
 // factsListCmd configures `trace-brain facts`: current claims, or with
 // --history every value a subject has had.
+// factsListCmd makes `facts` list claims and adds `facts list`, the same
+// listing under the name the Trace CLI's Brain view calls.
 func factsListCmd(parent *cobra.Command, scope *string) {
 	var subject, predicate, at, knownAt string
 	var limit int
 	var history, includeStale, asJSON bool
-	parent.Args = cobra.NoArgs
-	parent.RunE = func(cmd *cobra.Command, _ []string) error {
+	run := func(cmd *cobra.Command, _ []string) error {
 		now := time.Now().UnixMilli()
 		validAt, err := factTimestamp(at, now)
 		if err != nil {
@@ -182,14 +183,20 @@ func factsListCmd(parent *cobra.Command, scope *string) {
 		}
 		return writeFactsText(cmd.OutOrStdout(), result)
 	}
-	parent.Flags().StringVar(&subject, "subject", "", "exact subject filter")
-	parent.Flags().StringVar(&predicate, "predicate", "", "exact predicate filter")
-	parent.Flags().StringVar(&at, "at", "", "claims valid at this RFC3339 time (default now)")
-	parent.Flags().StringVar(&knownAt, "known-at", "", "claims recorded and not retracted at this RFC3339 time (default now)")
-	parent.Flags().IntVar(&limit, "limit", 20, "maximum claims (1–100)")
-	parent.Flags().BoolVar(&history, "history", false, "list every claim about --subject, including superseded values")
-	parent.Flags().BoolVar(&includeStale, "include-stale", false, "include claims whose evidence no longer contains their quote or hash")
-	parent.Flags().BoolVar(&asJSON, "json", false, "print machine-readable JSON")
+	list := &cobra.Command{Use: "list", Short: "List claims valid now (the same listing as trace-brain facts)", Args: cobra.NoArgs, RunE: run}
+	for _, cmd := range []*cobra.Command{parent, list} {
+		cmd.Flags().StringVar(&subject, "subject", "", "exact subject filter")
+		cmd.Flags().StringVar(&predicate, "predicate", "", "exact predicate filter")
+		cmd.Flags().StringVar(&at, "at", "", "claims valid at this RFC3339 time (default now)")
+		cmd.Flags().StringVar(&knownAt, "known-at", "", "claims recorded and not retracted at this RFC3339 time (default now)")
+		cmd.Flags().IntVar(&limit, "limit", 20, "maximum claims (1–100)")
+		cmd.Flags().BoolVar(&history, "history", false, "list every claim about --subject, including superseded values")
+		cmd.Flags().BoolVar(&includeStale, "include-stale", false, "include claims whose evidence no longer contains their quote or hash")
+		cmd.Flags().BoolVar(&asJSON, "json", false, "print machine-readable JSON")
+	}
+	parent.Args = cobra.NoArgs
+	parent.RunE = run
+	parent.AddCommand(list)
 }
 
 // factsExtractCmd runs extraction explicitly: the deterministic rules by
