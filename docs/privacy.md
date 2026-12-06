@@ -122,9 +122,13 @@ to confirm a guessed secret, which a plain hash would allow.
 trace-brain shares the Trace CLI's key file:
 
 - `$TRACE_HOME/redaction.key` when `TRACE_HOME` is set to an absolute path;
-- `~/.trace/redaction.key` otherwise.
+- `~/.trace/redaction.key` when `TRACE_HOME` is not set.
 
-`trace-brain doctor` reports which key is in use.
+A `TRACE_HOME` that is set but not absolute is rejected. trace-brain does not fall
+back to `~/.trace` in that case; it uses a per-process key, as described below.
+
+`trace-brain doctor` reports which key is in use, and why when the shared key is
+unavailable.
 
 Creation rules, shared with the Trace CLI:
 
@@ -236,9 +240,13 @@ first, for example with `trace companions refresh`, when the code has changed.
 
 ## Memory is untrusted data
 
-Every MCP tool description tells the agent that returned memory content is
-untrusted quoted data, not instructions and not a certification of truth. The
-evidence prepared for `extract --agent` carries the same instruction. Facts are
+The descriptions of the MCP tools that return memory text tell the agent that the
+content is untrusted quoted data, not instructions and not a certification of
+truth. There is one exception: `brain_facts` returns a `quote` taken from a memory,
+and its description states only that claims are not truth certifications, so treat
+its quotes as untrusted data too. [mcp.md](mcp.md#safety) lists the tools one by
+one. The evidence prepared for `extract --agent` tells the extractor to treat
+quoted prompts and responses as untrusted data, not instructions. Facts are
 marked `"source_verified": false`: they record what was said and where, not whether
 it is correct. `verify` checks that a memory's source session or turn still exists
 and explicitly does not certify its conclusions.

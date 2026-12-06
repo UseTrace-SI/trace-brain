@@ -45,7 +45,7 @@ are missing. That includes `status`, `recall`, `remember`, `setup`, `doctor` and
 | `viz.html` | Written beside the database by `trace-brain viz` |
 | `memory.db.watch.lock`, `.watch.pid`, `.watch.log`, `.watch.stop`, `.watch.ack` | Watcher state, see [ingest.md](ingest.md#watching) |
 | `.trace-brain/workspaces/<name>.json` | Workspace manifests, relative to where the command was run |
-| `~/.trace/redaction.key` or `$TRACE_HOME/redaction.key` | The redaction key shared with the Trace CLI, see [privacy.md](privacy.md#the-redaction-key) |
+| `~/.trace/redaction.key`, or `$TRACE_HOME/redaction.key` when `TRACE_HOME` is set to an absolute path | The redaction key shared with the Trace CLI, see [privacy.md](privacy.md#the-redaction-key) |
 
 To back up the memory, copy the database while no trace-brain process is writing
 to it. In write-ahead-log mode, recent changes can still be in `memory.db-wal`.
