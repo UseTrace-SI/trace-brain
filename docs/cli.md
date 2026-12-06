@@ -266,7 +266,7 @@ The JSON result reports `model`, `model_digest`, `embedded`, `unchanged`,
 | --- | --- | --- |
 | `--root` | required for `sync`, `list` and `forget-source` | Local source directory |
 | `--scope` | `documents` | Memory scope for the imported chunks |
-| `--dry-run` | off | Scan paths without reading or writing the memory database |
+| `--dry-run` | off | Scan the directory and extract text as a real sync does, list the files, and neither read nor write the memory database |
 | `--prune` | off | Delete records of documents that are now missing or excluded |
 
 ```sh
