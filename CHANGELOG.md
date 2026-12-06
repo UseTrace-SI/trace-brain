@@ -1,0 +1,73 @@
+# Changelog
+
+All notable changes to trace-brain are documented in this file. The format is based
+on [Keep a Changelog](https://keepachangelog.com/).
+
+trace-brain is versioned together with the Trace bundle: `trace`, `trace-brain` and
+`trace-graph` carry the same version number. Development builds that were
+distributed with the bundle before this file existed are not listed here.
+
+## [0.0.1] - Unreleased
+
+This version has not been released yet. The entries below describe what it will
+contain.
+
+### Added
+
+- **Memory store.** One local SQLite database per repository with a stemmed
+  full-text index, write-ahead logging and in-place schema migrations (schema
+  version 7). A database written by a newer version is refused instead of modified.
+- **Trace import.** `setup` and `refresh` import Trace sessions and turns
+  idempotently, keep their session and turn IDs and remove memories whose source
+  was deleted. `refresh` and `context` speak the local protocol 1 that the Trace
+  CLI uses.
+- **Session extraction.** `extract`, `watch` and `stop` store one memory per
+  session, either as structured evidence or as a summary produced by an agent
+  command of your choice. `patterns` reports recurring prompts and tool sequences.
+- **Notes.** `remember`, `get`, `update`, `history`, `forget` and `verify`, with up
+  to 50 revisions per note and a `--global` scope.
+- **Keyword search.** `recall`, `query`, `brief` and `context` share one ranking:
+  all-word matches first, then a blend of relevance, recency and a boost for manual
+  notes, with near-duplicates collapsed. The recency weight and half-life can be set
+  per command.
+- **Local documents.** `documents sync`, `ingest`, `list` and `forget-source` for
+  Markdown, plain text, reStructuredText, DOCX, PDF (through a local `pdftotext`),
+  XLSX and PPTX, with size limits and exclusion of symlinks, protected names and
+  Git-ignored paths.
+- **Facts.** Evidence-linked claims with validity time and recorded time: `facts`,
+  `facts assert`, `query`, `graph`, `evidence`, `retract`, `forget` and `review`;
+  automatic offline rule extraction after every import; supersession that is
+  derived at read time; and opt-in extraction with a local Ollama model.
+- **Stale-fact verification.** `facts check-stale` compares `defined_in` and
+  `referenced_in` claims with the trace-graph index.
+- **MCP server.** `trace-brain mcp` serves 14 tools over stdio (`brain_search`,
+  `brain_brief`, `brain_get`, `brain_remember`, `brain_update`, `brain_history`,
+  `brain_forget`, `brain_facts`, `brain_fact_history`, `brain_fact_evidence`,
+  `brain_status`, `brain_overview`, `brain_recall`, `brain_query`) and two opt-in
+  tools (`brain_semantic`, `brain_workspace_search`).
+- **Redaction.** Secret patterns and `<private>` spans are replaced by keyed
+  markers before storage and again on every read. The marker key is shared with the
+  Trace CLI.
+- **Prompt-injection warnings.** `brain_search`, `brain_workspace_search` and
+  `facts check-stale` flag suspicious text with `poison_warnings`.
+- **Learned embeddings.** Opt-in `embed` and `semantic` commands, hybrid ranking by
+  reciprocal rank fusion and learned context, all restricted to an Ollama service
+  on a loopback address.
+- **Workspaces.** `workspace query`, `create`, `add`, `refresh` and `inspect`
+  search several repositories' memory databases without copying them.
+- **Export.** `export` writes redacted Markdown or JSON, optionally with
+  `[[wikilinks]]`; `viz` writes a self-contained HTML page.
+- **Webhooks.** `webhook add`, `list` and `remove` register HMAC-signed outbound
+  notifications for note and fact changes.
+- **Documentation.** A rewritten README, reference documents under `docs/`,
+  `CONTRIBUTING.md` and `SECURITY.md`.
+
+### Known limitations
+
+- Search is lexical unless a local embedding model is configured.
+- Redaction is pattern based; email addresses and phone numbers are not masked.
+- `<private>` spans are not recognized inside the session evidence that `extract`
+  builds.
+- Prompt-injection detection flags a small set of patterns and never blocks
+  content.
+- macOS and Linux only.
