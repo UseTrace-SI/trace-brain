@@ -228,8 +228,11 @@ version.
 - `missing` counts documents that were imported earlier and are now gone or
   excluded. Their records stay until you run `sync --prune`, which reports them as
   `pruned`.
-- `--dry-run` lists the files that would be read and changes nothing:
+- `--dry-run` lists the files that a sync would import and does not open or change
+  the memory database:
   `{"files":[...],"excluded":0,"submitted":false,"database_changed":false,"prune_requested":false}`.
+  It runs the same scan and text extraction as a real sync, so it reads the source
+  files and fails with the same error when one of them cannot be parsed.
 
 `documents list --root DIR` prints the stored path, fingerprint, scope, chunk count
 and import time of every document of that source. It reports what was imported; it
