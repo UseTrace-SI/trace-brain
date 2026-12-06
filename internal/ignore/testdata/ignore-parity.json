@@ -1,0 +1,565 @@
+{
+  "about": "Shared path-exclusion vectors for trace-cli internal/manifest and trace-brain internal/ignore. builtin: Excluded(path) without a .traceignore. policies: Excluded(path) || .traceignore match; invalid policies must be rejected.",
+  "builtin": [
+    {
+      "path": ".env",
+      "excluded": true
+    },
+    {
+      "path": ".env.local",
+      "excluded": true
+    },
+    {
+      "path": "config/.env.production",
+      "excluded": true
+    },
+    {
+      "path": "a/.ssh/id_ed25519",
+      "excluded": true
+    },
+    {
+      "path": "cfg/id_rsa",
+      "excluded": true
+    },
+    {
+      "path": "cfg/id_rsa.pub",
+      "excluded": true
+    },
+    {
+      "path": "certs/server.PEM",
+      "excluded": true
+    },
+    {
+      "path": "certs/server.pem",
+      "excluded": true
+    },
+    {
+      "path": "tls/server.key",
+      "excluded": true
+    },
+    {
+      "path": "keys/key.p12",
+      "excluded": true
+    },
+    {
+      "path": "infra/terraform.tfstate",
+      "excluded": true
+    },
+    {
+      "path": "infra/terraform.tfstate.backup",
+      "excluded": true
+    },
+    {
+      "path": "deploy/.npmrc",
+      "excluded": true
+    },
+    {
+      "path": ".pypirc",
+      "excluded": true
+    },
+    {
+      "path": ".netrc",
+      "excluded": true
+    },
+    {
+      "path": "_netrc",
+      "excluded": true
+    },
+    {
+      "path": ".git-credentials",
+      "excluded": true
+    },
+    {
+      "path": ".pgpass",
+      "excluded": true
+    },
+    {
+      "path": "credentials.json",
+      "excluded": true
+    },
+    {
+      "path": "secrets/credentials.json",
+      "excluded": true
+    },
+    {
+      "path": "kubeconfig",
+      "excluded": true
+    },
+    {
+      "path": "ops/x.kubeconfig",
+      "excluded": true
+    },
+    {
+      "path": ".kube/config",
+      "excluded": true
+    },
+    {
+      "path": "home/.kube/config",
+      "excluded": true
+    },
+    {
+      "path": ".docker/config.json",
+      "excluded": true
+    },
+    {
+      "path": "x/service-account-1.json",
+      "excluded": true
+    },
+    {
+      "path": ".aws/credentials",
+      "excluded": true
+    },
+    {
+      "path": "a\\.env",
+      "excluded": true
+    },
+    {
+      "path": ".kube\\config",
+      "excluded": true
+    },
+    {
+      "path": "./.env.local",
+      "excluded": true
+    },
+    {
+      "path": ".git/config",
+      "excluded": true
+    },
+    {
+      "path": "sub/.git/hooks/pre-commit",
+      "excluded": true
+    },
+    {
+      "path": ".GIT/hooks/pre-commit",
+      "excluded": true
+    },
+    {
+      "path": ".TRACE/trace.db",
+      "excluded": true
+    },
+    {
+      "path": ".Trace-Brain/memory.db",
+      "excluded": true
+    },
+    {
+      "path": ".trace-graph/graph.db",
+      "excluded": true
+    },
+    {
+      "path": ".mcp.json",
+      "excluded": true
+    },
+    {
+      "path": ".claude/settings.local.json",
+      "excluded": true
+    },
+    {
+      "path": ".cursor/hooks.json",
+      "excluded": true
+    },
+    {
+      "path": "src/app.go",
+      "excluded": false
+    },
+    {
+      "path": "README.md",
+      "excluded": false
+    },
+    {
+      "path": "docs/guide.md",
+      "excluded": false
+    },
+    {
+      "path": "pkg/kubeconfig/load.go",
+      "excluded": false
+    },
+    {
+      "path": "kube/config.go",
+      "excluded": false
+    },
+    {
+      "path": ".gitignore",
+      "excluded": false
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "excluded": false
+    },
+    {
+      "path": "docs/.gitkeep",
+      "excluded": false
+    },
+    {
+      "path": "src/git/client.go",
+      "excluded": false
+    },
+    {
+      "path": ".tracebook/notes.md",
+      "excluded": false
+    },
+    {
+      "path": "docs/environment.md",
+      "excluded": false
+    },
+    {
+      "path": "notes/keys.md",
+      "excluded": false
+    },
+    {
+      "path": "docs/secrets.md",
+      "excluded": false
+    },
+    {
+      "path": "secrets/plan.md",
+      "excluded": false
+    }
+  ],
+  "policies": [
+    {
+      "name": "directory prefix",
+      "traceignore": "secrets/\n",
+      "paths": [
+        {
+          "path": "secrets",
+          "excluded": true
+        },
+        {
+          "path": "secrets/plan.md",
+          "excluded": true
+        },
+        {
+          "path": "secrets/deep/x.md",
+          "excluded": true
+        },
+        {
+          "path": "docs/secrets.md",
+          "excluded": false
+        },
+        {
+          "path": "private.json",
+          "excluded": false
+        },
+        {
+          "path": "sub/private.json",
+          "excluded": false
+        },
+        {
+          "path": "notes/a.draft.md",
+          "excluded": false
+        },
+        {
+          "path": "a.draft.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/internal/roadmap.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/internal/deep/roadmap.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/guide.md",
+          "excluded": false
+        },
+        {
+          "path": "notes/customer-a.md",
+          "excluded": false
+        },
+        {
+          "path": "notes/customer-b.md",
+          "excluded": false
+        },
+        {
+          "path": "README.md",
+          "excluded": false
+        },
+        {
+          "path": ".env",
+          "excluded": true
+        }
+      ]
+    },
+    {
+      "name": "anchored file",
+      "traceignore": "/private.json\n# comment\n\n",
+      "paths": [
+        {
+          "path": "secrets",
+          "excluded": false
+        },
+        {
+          "path": "secrets/plan.md",
+          "excluded": false
+        },
+        {
+          "path": "secrets/deep/x.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/secrets.md",
+          "excluded": false
+        },
+        {
+          "path": "private.json",
+          "excluded": true
+        },
+        {
+          "path": "sub/private.json",
+          "excluded": true
+        },
+        {
+          "path": "notes/a.draft.md",
+          "excluded": false
+        },
+        {
+          "path": "a.draft.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/internal/roadmap.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/internal/deep/roadmap.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/guide.md",
+          "excluded": false
+        },
+        {
+          "path": "notes/customer-a.md",
+          "excluded": false
+        },
+        {
+          "path": "notes/customer-b.md",
+          "excluded": false
+        },
+        {
+          "path": "README.md",
+          "excluded": false
+        },
+        {
+          "path": ".env",
+          "excluded": true
+        }
+      ]
+    },
+    {
+      "name": "basename glob",
+      "traceignore": "*.draft.md\n",
+      "paths": [
+        {
+          "path": "secrets",
+          "excluded": false
+        },
+        {
+          "path": "secrets/plan.md",
+          "excluded": false
+        },
+        {
+          "path": "secrets/deep/x.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/secrets.md",
+          "excluded": false
+        },
+        {
+          "path": "private.json",
+          "excluded": false
+        },
+        {
+          "path": "sub/private.json",
+          "excluded": false
+        },
+        {
+          "path": "notes/a.draft.md",
+          "excluded": true
+        },
+        {
+          "path": "a.draft.md",
+          "excluded": true
+        },
+        {
+          "path": "docs/internal/roadmap.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/internal/deep/roadmap.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/guide.md",
+          "excluded": false
+        },
+        {
+          "path": "notes/customer-a.md",
+          "excluded": false
+        },
+        {
+          "path": "notes/customer-b.md",
+          "excluded": false
+        },
+        {
+          "path": "README.md",
+          "excluded": false
+        },
+        {
+          "path": ".env",
+          "excluded": true
+        }
+      ]
+    },
+    {
+      "name": "path glob",
+      "traceignore": "docs/internal/*.md\n",
+      "paths": [
+        {
+          "path": "secrets",
+          "excluded": false
+        },
+        {
+          "path": "secrets/plan.md",
+          "excluded": false
+        },
+        {
+          "path": "secrets/deep/x.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/secrets.md",
+          "excluded": false
+        },
+        {
+          "path": "private.json",
+          "excluded": false
+        },
+        {
+          "path": "sub/private.json",
+          "excluded": false
+        },
+        {
+          "path": "notes/a.draft.md",
+          "excluded": false
+        },
+        {
+          "path": "a.draft.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/internal/roadmap.md",
+          "excluded": true
+        },
+        {
+          "path": "docs/internal/deep/roadmap.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/guide.md",
+          "excluded": false
+        },
+        {
+          "path": "notes/customer-a.md",
+          "excluded": false
+        },
+        {
+          "path": "notes/customer-b.md",
+          "excluded": false
+        },
+        {
+          "path": "README.md",
+          "excluded": false
+        },
+        {
+          "path": ".env",
+          "excluded": true
+        }
+      ]
+    },
+    {
+      "name": "exact nested path",
+      "traceignore": "notes/customer-a.md\n",
+      "paths": [
+        {
+          "path": "secrets",
+          "excluded": false
+        },
+        {
+          "path": "secrets/plan.md",
+          "excluded": false
+        },
+        {
+          "path": "secrets/deep/x.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/secrets.md",
+          "excluded": false
+        },
+        {
+          "path": "private.json",
+          "excluded": false
+        },
+        {
+          "path": "sub/private.json",
+          "excluded": false
+        },
+        {
+          "path": "notes/a.draft.md",
+          "excluded": false
+        },
+        {
+          "path": "a.draft.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/internal/roadmap.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/internal/deep/roadmap.md",
+          "excluded": false
+        },
+        {
+          "path": "docs/guide.md",
+          "excluded": false
+        },
+        {
+          "path": "notes/customer-a.md",
+          "excluded": true
+        },
+        {
+          "path": "notes/customer-b.md",
+          "excluded": false
+        },
+        {
+          "path": "README.md",
+          "excluded": false
+        },
+        {
+          "path": ".env",
+          "excluded": true
+        }
+      ]
+    },
+    {
+      "name": "negation is rejected",
+      "traceignore": "secrets/\n!secrets/public.md\n",
+      "invalid": true
+    },
+    {
+      "name": "double star is rejected",
+      "traceignore": "docs/**/draft.md\n",
+      "invalid": true
+    },
+    {
+      "name": "malformed glob is rejected",
+      "traceignore": "docs/[a\n",
+      "invalid": true
+    }
+  ],
+  "trace_cli_commit": "29de8990c42b14d686a836ead1eaaebe6f6f98f8"
+}

@@ -194,6 +194,10 @@ func ignoredDocuments(ctx context.Context, root string, paths []string) (map[str
 }
 
 func collectDocuments(ctx context.Context, path string) ([]store.DocumentInput, int, error) {
+	excludedByPolicy, err := documentExclusions(path)
+	if err != nil {
+		return nil, 0, err
+	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, 0, fmt.Errorf("opening document source failed")
@@ -215,7 +219,7 @@ func collectDocuments(ctx context.Context, path string) ([]store.DocumentInput, 
 		if path == "." {
 			return nil
 		}
-		if !documentPath(path) {
+		if !documentPath(path) || excludedByPolicy(path) {
 			excluded++
 			if entry.IsDir() {
 				return fs.SkipDir

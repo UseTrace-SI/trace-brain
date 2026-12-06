@@ -191,7 +191,7 @@ ON CONFLICT(source_db,source,entity_kind,entity_id) DO UPDATE SET fingerprint=ex
 		}
 		content := fmt.Sprintf("Session %s: agent=%s worktree=%s started=%d", sid, agent, worktree, started)
 		if extract {
-			evidence, err := sessionEvidence(ctx, src, sid, agent, started)
+			evidence, err := sessionEvidence(ctx, src, sid, agent, started, changeExclusions(path))
 			if err != nil {
 				rows.Close()
 				return err
