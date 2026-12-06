@@ -8,13 +8,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
+	"github.com/UseTrace-SI/trace-brain/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -80,7 +80,8 @@ func newRoot() *cobra.Command {
 }
 
 func newRootWithModelProvider(factory modelFactory) *cobra.Command {
-	root := &cobra.Command{Use: "trace-brain", Short: "Continuous memory over Trace history"}
+	root := &cobra.Command{Use: "trace-brain", Short: "Continuous memory over Trace history", Version: buildVersion()}
+	root.SetVersionTemplate("trace-brain {{.Version}}\n")
 	root.PersistentFlags().StringVar(&dbPath, "db", ".trace-brain/memory.db", "memory database path")
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		if !root.PersistentFlags().Changed("db") {
@@ -94,7 +95,7 @@ func newRootWithModelProvider(factory modelFactory) *cobra.Command {
 	}
 	root.AddCommand(versionCmd())
 	root.AddCommand(&cobra.Command{Use: "capabilities", Short: "Report retrieval modes and network policy without probing services", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"protocol": 1, "retrieval": map[string]any{"default": "sqlite_bm25", "legacy_semantic_flag": "hashed_words", "learned": "explicit_local_ollama", "model_service": "not_probed", "mcp_learned": "owner_opt_in_pinned_local_model", "mcp_learned_default": false}, "context_network": false, "memory_lifecycle": []string{"get", "update", "history", "forget", "verify_references"}, "workspace_retrieval": "explicit_read_only_databases", "documents": map[string]any{"sources": "explicit_local_text_and_office_body", "formats": []string{"md", "markdown", "txt", "rst", "docx", "pdf", "xlsx", "pptx"}, "docx_input_bytes": 2097152, "docx_text_bytes": 131072, "docx_xml_bytes": 4194304, "remote_connectors": false, "hosted_publication": false}, "facts": map[string]any{"input": "explicit_and_extracted_evidence_linked_claims", "temporal": "validity_and_recorded_time", "evidence": "current_or_captured_hash", "captured_evidence_budget_bytes": 33554432, "automatic_extraction": "offline_rules_on_setup_and_refresh", "learned_extraction": "explicit_local_ollama", "invalidation": "derived_from_newer_contradicting_claims", "source_verified": false}})
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"protocol": version.CompanionProtocol, "retrieval": map[string]any{"default": "sqlite_bm25", "legacy_semantic_flag": "hashed_words", "learned": "explicit_local_ollama", "model_service": "not_probed", "mcp_learned": "owner_opt_in_pinned_local_model", "mcp_learned_default": false}, "context_network": false, "memory_lifecycle": []string{"get", "update", "history", "forget", "verify_references"}, "workspace_retrieval": "explicit_read_only_databases", "documents": map[string]any{"sources": "explicit_local_text_and_office_body", "formats": []string{"md", "markdown", "txt", "rst", "docx", "pdf", "xlsx", "pptx"}, "docx_input_bytes": 2097152, "docx_text_bytes": 131072, "docx_xml_bytes": 4194304, "remote_connectors": false, "hosted_publication": false}, "facts": map[string]any{"input": "explicit_and_extracted_evidence_linked_claims", "temporal": "validity_and_recorded_time", "evidence": "current_or_captured_hash", "captured_evidence_budget_bytes": 33554432, "automatic_extraction": "offline_rules_on_setup_and_refresh", "learned_extraction": "explicit_local_ollama", "invalidation": "derived_from_newer_contradicting_claims", "source_verified": false}})
 	}})
 	root.AddCommand(statusCmd())
 	root.AddCommand(rememberCmd())
@@ -140,25 +141,30 @@ func openDB() (*sql.DB, error) {
 	return store.Open(dbPath)
 }
 
-// Version is set by the coordinated Trace bundle build.
+// Version is set by the coordinated Trace bundle build
+// (trace-platform scripts/build-stack.mjs links
+// -X github.com/UseTrace-SI/trace-brain/internal/cli.Version). New release
+// builds may set internal/version instead; this symbol keeps working.
 var Version = "dev"
 
-// buildVersion is Version when the bundle build set it, otherwise the module
-// version recorded by `go install module@version`, otherwise "dev".
+// buildVersion is Version when the bundle build set it, otherwise
+// internal/version (linker values, then the module version recorded by
+// `go install module@version`), otherwise "dev".
 func buildVersion() string {
-	if Version != "dev" {
-		return Version
-	}
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-		return info.Main.Version
-	}
-	return Version
+	return version.Get(Version).Version
 }
 
 func versionCmd() *cobra.Command {
-	return &cobra.Command{Use: "version", Short: "Print the trace-brain release version", Run: func(cmd *cobra.Command, args []string) {
-		fmt.Fprintln(cmd.OutOrStdout(), "trace-brain "+buildVersion())
+	var asJSON bool
+	cmd := &cobra.Command{Use: "version", Short: "Print the trace-brain release version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		if asJSON {
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(version.Get(Version))
+		}
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), "trace-brain "+buildVersion())
+		return err
 	}}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print name, version, commit, build date, Go version and companion protocol as JSON")
+	return cmd
 }
 
 func statusCmd() *cobra.Command {
