@@ -34,6 +34,11 @@ For clients that read a project `.mcp.json` file:
 }
 ```
 
+If the project already has a `.mcp.json`, add the `trace-brain` entry to the
+existing `mcpServers` object instead of replacing the file. `trace init` writes one
+with Trace's own server, normally named `trace`; replacing the file removes that
+registration.
+
 Other clients use the same command and arguments in their own configuration format.
 The server opens the database for writing, so it creates a missing database and
 applies pending schema migrations at startup. Startup and tool discovery contact no
@@ -168,8 +173,18 @@ search runs at a time. See [workspaces.md](workspaces.md).
 
 ## Safety
 
-- Every tool description states that returned memory content is untrusted quoted
-  data, not instructions and not a certification of truth.
+- The description of every tool that returns memory text, except `brain_facts`,
+  tells the agent that the content is untrusted data. `brain_search`,
+  `brain_recall`, `brain_query`, `brain_brief`, `brain_get`, `brain_history`,
+  `brain_fact_evidence` and the two opt-in tools `brain_workspace_search` and
+  `brain_semantic` state that it is untrusted quoted data, not instructions and
+  not a certification of truth. `brain_fact_history` states that quoted text is
+  untrusted data and that extracted claims are not truth certifications.
+- `brain_facts` also returns a `quote` taken from a memory, but its description
+  states only that claims are not truth certifications. Treat its quotes as
+  untrusted data as well.
+- `brain_remember`, `brain_update`, `brain_forget`, `brain_status` and
+  `brain_overview` return no memory text and carry no such notice.
 - All returned text is redacted again at read time.
 - `brain_search` and `brain_workspace_search` add `poison_warnings` to memories
   that contain hidden Unicode control characters or phrases typical of prompt
