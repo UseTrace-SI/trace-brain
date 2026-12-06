@@ -148,6 +148,7 @@ func openDB() (*sql.DB, error) {
 	// Best effort: a repository without Git, or a read-only exclude file,
 	// leaves the database usable; doctor reports a missing exclusion.
 	_ = excludeStandaloneDatabase(context.Background())
+	attachWebhooks(db)
 	return db, nil
 }
 
@@ -431,6 +432,9 @@ func doctorCmd() *cobra.Command {
 		fmt.Fprintln(cmd.OutOrStdout(), "trace-brain doctor: ok")
 		absolute, _ := filepath.Abs(dbPath)
 		fmt.Fprintf(cmd.OutOrStdout(), "database: %s\n", absolute)
+		if legacy, err := store.ListLegacyWebhooks(cmd.Context(), db); err == nil && len(legacy) > 0 {
+			fmt.Fprintf(cmd.OutOrStdout(), "warning: %d webhook(s) stored in the database by an older release are not used; see trace-brain webhook --help\n", len(legacy))
+		}
 		if databaseResolved && filepath.Base(filepath.Dir(dbPath)) == ".trace-brain" && projectRoot != "" {
 			if excluded, _, err := standaloneExcluded(cmd.Context(), projectRoot); err == nil && !excluded {
 				fmt.Fprintln(cmd.OutOrStdout(), "git exclude: .trace-brain/ is not excluded; add it to .git/info/exclude")

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,52 +37,148 @@ func redactWebhook(h store.Webhook) any {
 	}{h.ID, redactWebhookURL(h.URL), "[redacted]", h.CreatedAt}
 }
 
+// webhookLong is the egress notice shown by `trace-brain webhook --help`.
+const webhookLong = `Webhooks send data off this machine. After a memory is added, updated or
+forgotten, or a fact is asserted, retracted or forgotten, trace-brain POSTs a
+JSON event to every webhook registered for the memory database, signed with
+HMAC-SHA256 in the X-Trace-Signature header. Events carry memory content and
+fact values. That text is redacted before it is stored and again before it is
+sent, but it is still your project's data.
+
+Registrations are kept in your user configuration directory
+($XDG_CONFIG_HOME/trace-brain/webhooks.json when XDG_CONFIG_HOME is set),
+keyed by the database file. They are never stored in the repository's memory
+database, so a copied or shared database carries none. Targets must use https
+(or http on a loopback address); private, link-local and metadata addresses
+are refused and redirects are not followed. Adding a webhook requires
+--allow-egress.
+
+Releases before 0.0.1 stored webhooks in the memory database. Those
+registrations are no longer used: list them with "webhook list", delete them
+with "webhook remove" or move them with "webhook migrate --allow-egress".`
+
+// webhookKey identifies the current memory database in the user registry.
+func webhookKey() (string, error) {
+	return store.WebhookDatabaseKey(dbPath)
+}
+
+// attachWebhooks loads the registrations for dbPath so changes made through
+// db are delivered. A registry that cannot be read disables delivery and is
+// reported on standard error; it never blocks local work.
+func attachWebhooks(db *sql.DB) {
+	key, err := webhookKey()
+	if err == nil {
+		var hooks []store.Webhook
+		if hooks, err = store.ListWebhooks(key); err == nil {
+			store.AttachWebhooks(db, hooks)
+			return
+		}
+	}
+	fmt.Fprintf(os.Stderr, "trace-brain: webhooks disabled: %v\n", err)
+}
+
+func webhookHost(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return redactWebhookURL(raw)
+}
+
 func webhookCmd() *cobra.Command {
-	parent := &cobra.Command{Use: "webhook", Short: "Manage signed webhooks for brain changes"}
-	add := &cobra.Command{Use: "add <url>", Args: cobra.ExactArgs(1), Short: "Register a signed webhook URL", RunE: func(cmd *cobra.Command, args []string) error {
+	parent := &cobra.Command{Use: "webhook", Short: "Manage signed webhooks that send brain changes off this machine", Long: webhookLong}
+	var allowEgress bool
+	add := &cobra.Command{Use: "add <url>", Args: cobra.ExactArgs(1), Short: "Register a signed webhook URL (sends memory and fact changes to it; requires --allow-egress)", RunE: func(cmd *cobra.Command, args []string) error {
 		secret, _ := cmd.Flags().GetString("secret")
+		if !allowEgress {
+			return fmt.Errorf("webhooks send memory content and fact changes to %s; rerun with --allow-egress to allow this", webhookHost(args[0]))
+		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		defer db.Close()
-		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
-		defer cancel()
-		hook, err := store.AddWebhook(ctx, db, args[0], secret, time.Now().UnixMilli())
+		db.Close()
+		key, err := webhookKey()
 		if err != nil {
 			return err
 		}
+		hook, err := store.AddWebhook(key, args[0], secret, time.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "trace-brain: memory and fact changes in %s will be sent to %s\n", key, webhookHost(hook.URL))
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(redactWebhook(hook))
 	}}
 	add.Flags().String("secret", "", "HMAC secret used to sign deliveries (required)")
+	add.Flags().BoolVar(&allowEgress, "allow-egress", false, "confirm that changes may be sent to this URL")
 	if err := add.MarkFlagRequired("secret"); err != nil {
 		panic(err)
 	}
-	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, Short: "List registered webhooks", RunE: func(cmd *cobra.Command, _ []string) error {
-		db, err := readMemoryDB()
+	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, Short: "List webhooks registered for this memory database", RunE: func(cmd *cobra.Command, _ []string) error {
+		key, err := webhookKey()
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode([]any{})
-			}
 			return err
 		}
-		defer db.Close()
-		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
-		defer cancel()
-		hooks, err := store.ListWebhooks(ctx, db)
+		hooks, err := store.ListWebhooks(key)
 		if err != nil {
-			if strings.Contains(err.Error(), "no such table") {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode([]any{})
-			}
 			return err
 		}
 		out := make([]any, 0, len(hooks))
 		for _, h := range hooks {
 			out = append(out, redactWebhook(h))
 		}
+		db, err := readMemoryDB()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			defer db.Close()
+			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
+			defer cancel()
+			legacy, err := store.ListLegacyWebhooks(ctx, db)
+			if err != nil {
+				return err
+			}
+			for _, h := range legacy {
+				out = append(out, legacyWebhook(h))
+			}
+			if len(legacy) > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "trace-brain: %d webhook(s) stored in the database by an older release are not used; remove them or run \"trace-brain webhook migrate --allow-egress\"\n", len(legacy))
+			}
+		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
 	}}
 	remove := &cobra.Command{Use: "remove <id-or-url>", Args: cobra.ExactArgs(1), Short: "Remove a registered webhook", RunE: func(cmd *cobra.Command, args []string) error {
+		key, err := webhookKey()
+		if err != nil {
+			return err
+		}
+		removed, err := store.RemoveWebhook(key, args[0])
+		if err != nil {
+			return err
+		}
+		if db, err := readMemoryDB(); err == nil {
+			db.Close()
+			writable, err := openDB()
+			if err != nil {
+				return err
+			}
+			defer writable.Close()
+			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
+			defer cancel()
+			legacy, err := store.RemoveLegacyWebhook(ctx, writable, strings.TrimSpace(args[0]))
+			if err != nil {
+				return err
+			}
+			removed = removed || legacy
+		}
+		if !removed {
+			return fmt.Errorf("webhook not found")
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", redactWebhookURL(args[0]))
+		return nil
+	}}
+	var migrateEgress bool
+	migrate := &cobra.Command{Use: "migrate", Args: cobra.NoArgs, Short: "Move webhooks an older release stored in the database to the user registry (requires --allow-egress)", RunE: func(cmd *cobra.Command, _ []string) error {
 		db, err := openDB()
 		if err != nil {
 			return err
@@ -89,12 +186,49 @@ func webhookCmd() *cobra.Command {
 		defer db.Close()
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 		defer cancel()
-		if err := store.RemoveWebhook(ctx, db, args[0]); err != nil {
+		legacy, err := store.ListLegacyWebhooks(ctx, db)
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", redactWebhookURL(args[0]))
-		return nil
+		if !migrateEgress {
+			hosts := []string{}
+			for _, h := range legacy {
+				hosts = append(hosts, webhookHost(h.URL))
+			}
+			if len(hosts) == 0 {
+				return json.NewEncoder(cmd.OutOrStdout()).Encode([]any{})
+			}
+			return fmt.Errorf("moving these webhooks lets memory content and fact changes be sent to %s; rerun with --allow-egress to allow this", strings.Join(hosts, ", "))
+		}
+		key, err := webhookKey()
+		if err != nil {
+			return err
+		}
+		moved, err := store.MoveLegacyWebhooks(ctx, db, key)
+		if err != nil {
+			return err
+		}
+		out := make([]any, 0, len(moved))
+		for _, h := range moved {
+			fmt.Fprintf(cmd.ErrOrStderr(), "trace-brain: memory and fact changes in %s will be sent to %s\n", key, webhookHost(h.URL))
+			out = append(out, redactWebhook(h))
+		}
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
 	}}
-	parent.AddCommand(add, list, remove)
+	migrate.Flags().BoolVar(&migrateEgress, "allow-egress", false, "confirm that changes may be sent to the moved URLs")
+	parent.AddCommand(add, list, remove, migrate)
 	return parent
+}
+
+// legacyWebhook describes a registration an older release stored in the
+// database; it is not used.
+func legacyWebhook(h store.Webhook) any {
+	return struct {
+		ID        string `json:"id"`
+		URL       string `json:"url"`
+		Secret    string `json:"secret"`
+		CreatedAt int64  `json:"created_at"`
+		Legacy    bool   `json:"legacy"`
+		Active    bool   `json:"active"`
+	}{h.ID, redactWebhookURL(h.URL), "[redacted]", h.CreatedAt, true, false}
 }
