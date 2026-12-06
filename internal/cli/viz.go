@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 )
 
@@ -57,7 +58,7 @@ func renderVisualization(ctx context.Context, db *sql.DB, path string) (bool, er
 	if err := f.Close(); err != nil {
 		return false, err
 	}
-	if err := os.Rename(f.Name(), path); err != nil {
+	if err := platform.Rename(f.Name(), path); err != nil {
 		return false, err
 	}
 	return truncated, nil
