@@ -82,13 +82,16 @@ func newRoot() *cobra.Command {
 func newRootWithModelProvider(factory modelFactory) *cobra.Command {
 	root := &cobra.Command{Use: "trace-brain", Short: "Continuous memory over Trace history", Version: buildVersion()}
 	root.SetVersionTemplate("trace-brain {{.Version}}\n")
-	root.PersistentFlags().StringVar(&dbPath, "db", ".trace-brain/memory.db", "memory database path")
+	root.PersistentFlags().StringVar(&dbPath, "db", "", "memory database path (default: $"+databaseEnv+", else the repository's .trace-brain/memory.db, or .trace/brain/memory.db when Trace manages the repository)")
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
-		if !root.PersistentFlags().Changed("db") {
-			if _, err := os.Stat(".trace-brain/memory.db"); os.IsNotExist(err) {
-				if _, err := os.Stat(".trace/trace.db"); err == nil {
-					dbPath = ".trace/brain/memory.db"
-				}
+		if err := resolveDatabase(root.PersistentFlags().Changed("db")); err != nil {
+			return err
+		}
+		// Default Trace history paths are relative to the repository root,
+		// not to the subdirectory a command runs in.
+		if flag := cmd.Flags().Lookup("trace-db"); flag != nil && !flag.Changed && flag.Value.String() != "" && !filepath.IsAbs(flag.Value.String()) {
+			if err := flag.Value.Set(projectFile(flag.Value.String())); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -138,7 +141,14 @@ func openDB() (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
 		return nil, err
 	}
-	return store.Open(dbPath)
+	db, err := store.Open(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	// Best effort: a repository without Git, or a read-only exclude file,
+	// leaves the database usable; doctor reports a missing exclusion.
+	_ = excludeStandaloneDatabase(context.Background())
+	return db, nil
 }
 
 // Version is set by the coordinated Trace bundle build
@@ -336,7 +346,7 @@ func briefCmd() *cobra.Command {
 
 func setupCmd() *cobra.Command {
 	return &cobra.Command{Use: "setup [trace.db]", Args: cobra.MaximumNArgs(1), Short: "Import memories from a Trace repository", RunE: func(cmd *cobra.Command, args []string) error {
-		traceDB := ".trace/trace.db"
+		traceDB := projectFile(traceDatabase)
 		if len(args) > 0 {
 			traceDB = args[0]
 		}
@@ -419,6 +429,25 @@ func doctorCmd() *cobra.Command {
 		}
 		defer db.Close()
 		fmt.Fprintln(cmd.OutOrStdout(), "trace-brain doctor: ok")
+		absolute, _ := filepath.Abs(dbPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "database: %s\n", absolute)
+		if databaseResolved && filepath.Base(filepath.Dir(dbPath)) == ".trace-brain" && projectRoot != "" {
+			if excluded, _, err := standaloneExcluded(cmd.Context(), projectRoot); err == nil && !excluded {
+				fmt.Fprintln(cmd.OutOrStdout(), "git exclude: .trace-brain/ is not excluded; add it to .git/info/exclude")
+			}
+		}
+		if projectRoot != "" {
+			strays, truncated := strayDatabases(projectRoot, dbPath)
+			for _, stray := range strays {
+				fmt.Fprintf(cmd.OutOrStdout(), "warning: another Brain database at %s is not used from here\n", stray)
+			}
+			if len(strays) > 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "  read it with: trace-brain --db <path> export --format md\n  search both with: trace-brain workspace query --databases %s,<path> <words>\n", absolute)
+			}
+			if truncated {
+				fmt.Fprintln(cmd.OutOrStdout(), "note: the search for other Brain databases stopped early in a large tree")
+			}
+		}
 		if redact.PersistentMarkerKey() {
 			path, _ := redact.CheckMarkerKey()
 			fmt.Fprintf(cmd.OutOrStdout(), "redaction markers: shared key %s\n", path)
