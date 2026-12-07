@@ -172,6 +172,12 @@ func cutAfter(text string, n int) int {
 // checking the database and retrying so an existing ID is never reused. Time
 // stamps alone can collide within one nanosecond across concurrent writers.
 func NewMemoryID(ctx context.Context, db *sql.DB) (string, error) {
+	return newMemoryID(ctx, db)
+}
+
+// newMemoryID is NewMemoryID over any queryer, so a write transaction can
+// allocate an ID without opening a second connection.
+func newMemoryID(ctx context.Context, q queryer) (string, error) {
 	for attempt := 0; attempt < 5; attempt++ {
 		var random [16]byte
 		if _, err := rand.Read(random[:]); err != nil {
@@ -179,7 +185,7 @@ func NewMemoryID(ctx context.Context, db *sql.DB) (string, error) {
 		}
 		id := "mem-" + hex.EncodeToString(random[:])
 		var exists int
-		err := db.QueryRowContext(ctx, "SELECT 1 FROM memories WHERE id=?", id).Scan(&exists)
+		err := q.QueryRowContext(ctx, "SELECT 1 FROM memories WHERE id=?", id).Scan(&exists)
 		if err == sql.ErrNoRows {
 			return id, nil
 		}
@@ -200,7 +206,29 @@ func Remember(ctx context.Context, db *sql.DB, id, scope, content, source string
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "INSERT INTO memories(id,scope,content,source,created_at,updated_at,content_hash) VALUES(?,?,?,?,?,?,?)", id, scope, content, source, at, at, redact.Fingerprint(content)); err != nil {
+	if err := rememberTx(ctx, tx, id, scope, content, source, "", "", at); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	DispatchEvent(ctx, db, "memory.added", map[string]any{"id": id, "scope": scope, "content": content, "source": source, "created_at": at})
+	return nil
+}
+
+// rememberTx stores one redacted note with its revision and hashed-word vector.
+// It is the single write path for notes, whether they are saved directly or
+// created by a reviewed consolidation. sessionID and turnID keep provenance for
+// distilled notes; imported memories set them through their own import path.
+func rememberTx(ctx context.Context, tx *sql.Tx, id, scope, content, source, sessionID, turnID string, at int64) error {
+	var session, turn any
+	if sessionID != "" {
+		session = sessionID
+	}
+	if turnID != "" {
+		turn = turnID
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO memories(id,scope,content,source,session_id,turn_id,created_at,updated_at,content_hash) VALUES(?,?,?,?,?,?,?,?,?)", id, scope, content, source, session, turn, at, at, redact.Fingerprint(content)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO embeddings(memory_id,dim,vector) VALUES(?,?,?)", id, embed.Dim, embed.Encode(embed.Embed(content))); err != nil {
@@ -209,9 +237,5 @@ func Remember(ctx context.Context, db *sql.DB, id, scope, content, source string
 	if _, err := tx.ExecContext(ctx, "INSERT INTO memory_revisions(memory_id,revision,scope,content,recorded_at) VALUES(?,1,?,?,?)", id, scope, content, at); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	DispatchEvent(ctx, db, "memory.added", map[string]any{"id": id, "scope": scope, "content": content, "source": source, "created_at": at})
 	return nil
 }

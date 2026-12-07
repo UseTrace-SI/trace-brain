@@ -66,7 +66,7 @@ func Open(path string) (*sql.DB, error) {
 
 // SchemaVersion is the PRAGMA user_version written by this binary. Databases
 // created before schema versioning report 0 and are upgraded in place.
-const SchemaVersion = 8
+const SchemaVersion = 9
 
 // migration upgrades a database from version-1 to version inside the single
 // IMMEDIATE transaction opened by migrate. Steps must be safe to apply to any
@@ -87,6 +87,7 @@ var migrations = []migration{
 	{6, "memory scope and updated_at columns", migrateMemoryColumns},
 	{7, "webhooks and patterns", migrateWebhooksPatterns},
 	{8, "redact-v4 re-redaction and fingerprints", migrateRedactV4},
+	{9, "reversible consolidation review queue", migrateConsolidation},
 }
 
 // ErrNewerSchema reports a database written by a newer release.
@@ -395,6 +396,27 @@ CREATE INDEX IF NOT EXISTS webhooks_url ON webhooks(url);
 CREATE TABLE IF NOT EXISTS patterns (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, pattern TEXT NOT NULL, count INTEGER NOT NULL,
  example TEXT, created_at INTEGER NOT NULL, UNIQUE(kind,pattern));`)
+	return err
+}
+
+// migrateConsolidation creates the review queue of proposed memory
+// consolidation and session distillation. Every proposal keeps its inputs,
+// the applied change and an undo record, so nothing is merged, retracted or
+// synthesized without a reversible local trace.
+func migrateConsolidation(tx *sql.Tx) error {
+	_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS consolidation (
+  id TEXT PRIMARY KEY,
+  dedupe_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK(kind IN ('merge','supersede','synthesis','distill')),
+  state TEXT NOT NULL CHECK(state IN ('pending','applied','rejected','undone')),
+  created_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  summary TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  output_id TEXT,
+  undo TEXT
+);
+CREATE INDEX IF NOT EXISTS consolidation_state ON consolidation(state, kind, created_at);`)
 	return err
 }
 
