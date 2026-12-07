@@ -40,7 +40,7 @@ are missing. That includes `status`, `recall`, `remember`, `setup`, `doctor` and
 
 | Path | Purpose |
 | --- | --- |
-| `memory.db` | The database: memories, the keyword index, revisions, import links, facts, captured evidence, learned vectors, document records, patterns and webhooks |
+| `memory.db` | The database: memories, the keyword index, revisions, import links, facts, captured evidence, learned vectors, document records, patterns, webhooks and the consolidation review queue |
 | `memory.db-wal`, `memory.db-shm` | SQLite write-ahead log files, present while the database is in use |
 | `viz.html` | Written beside the database by `trace-brain viz` |
 | `memory.db.watch.lock`, `.watch.pid`, `.watch.log`, `.watch.stop`, `.watch.ack` | Watcher state, see [ingest.md](ingest.md#watching) |
@@ -60,6 +60,7 @@ to it. In write-ahead-log mode, recent changes can still be in `memory.db-wal`.
 | Learned vectors | Yes, with `embed` |
 | Notes written with `remember` or `brain_remember`, and their revisions | No. They exist only in this database. |
 | Manually asserted facts and their captured evidence | No |
+| Consolidation proposals and their undo records | No |
 | Webhook registrations | No |
 
 Notes are never uploaded or copied to another checkout. A second checkout rebuilds
@@ -68,7 +69,7 @@ its derived memories from the recovered Trace history.
 ## Schema and migrations
 
 The database records its schema version in `PRAGMA user_version`. This version of
-trace-brain writes schema version 7.
+trace-brain writes schema version 9.
 
 | Version | Change |
 | --- | --- |
@@ -79,6 +80,8 @@ trace-brain writes schema version 7.
 | 5 | Restore cleared content fingerprints |
 | 6 | Memory scope and `updated_at` columns |
 | 7 | Webhooks and patterns |
+| 8 | `redact-v4` re-redaction and fingerprints |
+| 9 | Reversible consolidation review queue |
 
 How upgrades work:
 
@@ -179,6 +182,18 @@ Learned embeddings:
 | `semantic` | 100,000 scanned memories, 1-50 results, 64 KiB encoded result, 1-minute deadline |
 
 Webhooks: 16 per database, at most 1.5 seconds per delivery.
+
+Consolidation:
+
+| Limit | Value |
+| --- | --- |
+| Proposals per scan | 100 |
+| Notes / claims read per scan | 10,000 notes (8 MiB) / 10,000 claims |
+| Sessions / turns per distillation | 100 / 500 |
+| Lessons per session | 8 |
+| Listing | 1-100 proposals, default 20 |
+| Summary / payload / undo | 2 KiB / 8 KiB / 4 MiB |
+| Synthesis | 2-8 evidence memories, 24 KiB prompt, 4 KiB note |
 
 ## Platforms and build
 

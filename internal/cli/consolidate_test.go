@@ -52,8 +52,10 @@ func TestConsolidateScanReviewApplyUndo(t *testing.T) {
 		t.Fatalf("review: %+v", review)
 	}
 	id := review.Proposals[0].ID
-	var shown store.Consolidation
-	if err := json.Unmarshal(runBrain(t, path, "consolidate", "show", id), &shown); err != nil || shown.Payload == nil || shown.Payload.CanonicalID == "" || shown.Payload.DuplicateID == "" {
+	var shown struct {
+		Proposal store.Consolidation `json:"proposal"`
+	}
+	if err := json.Unmarshal(runBrain(t, path, "consolidate", "show", id), &shown); err != nil || shown.Proposal.Payload == nil || shown.Proposal.Payload.CanonicalID == "" || shown.Proposal.Payload.DuplicateID == "" {
 		t.Fatalf("show: %+v %v", shown, err)
 	}
 	var applied map[string]any
@@ -62,6 +64,12 @@ func TestConsolidateScanReviewApplyUndo(t *testing.T) {
 	}
 	if pending := reviewProposals(t, path); len(pending.Proposals) != 0 {
 		t.Fatalf("pending after apply: %+v", pending)
+	}
+	var inspected struct {
+		Undo json.RawMessage `json:"undo"`
+	}
+	if err := json.Unmarshal(runBrain(t, path, "consolidate", "show", id, "--undo"), &inspected); err != nil || len(inspected.Undo) == 0 {
+		t.Fatalf("show --undo: %+v %v", inspected, err)
 	}
 	var undone map[string]any
 	if err := json.Unmarshal(runBrain(t, path, "consolidate", "undo", id), &undone); err != nil || undone["state"] != store.ConsolidationUndone {

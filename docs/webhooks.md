@@ -42,6 +42,8 @@ signed.
 | `fact.asserted` | A claim is recorded with `facts assert` |
 | `fact.retracted` | A claim is withdrawn with `facts retract` |
 | `fact.forgotten` | A claim is deleted with `facts forget` |
+| `consolidation.applied` | A reviewed proposal is applied with `consolidate apply` |
+| `consolidation.undone` | An applied proposal is reversed with `consolidate undo` |
 
 Imports from Trace history, document sync and automatically extracted facts do not
 send events.
@@ -80,6 +82,8 @@ top level and under `data`.
 | `fact.asserted` | `fact`: the full claim, as printed by `facts assert` |
 | `fact.retracted` | `id`, `at` |
 | `fact.forgotten` | `id`, `scope` |
+| `consolidation.applied` | `id`, `kind`, `output_id`, `at` |
+| `consolidation.undone` | `id`, `kind`, `at` |
 
 Content is redacted before it is sent, exactly as it is stored.
 

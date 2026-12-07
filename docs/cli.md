@@ -11,6 +11,7 @@ for the authoritative flag list of the binary you have installed.
 - [Learned embeddings](#learned-embeddings)
 - [Documents](#documents)
 - [Facts](#facts)
+- [Consolidation](#consolidation)
 - [Workspaces](#workspaces)
 - [Export and visualization](#export-and-visualization)
 - [Webhooks](#webhooks)
@@ -30,8 +31,9 @@ trace-brain [--db PATH] <command> [flags]
 - A failed command exits with status 1 and prints the error and the command usage
   on standard error. Successful commands exit with status 0.
 - Commands that only read (`get`, `history`, `verify`, `export`, `semantic`,
-  `documents list`, `context`, `workspace query` and the fact reads) never create a
-  database. Without one, most of them fail with `memory index is missing; run
+  `documents list`, `context`, `workspace query`, the fact reads,
+  `consolidate review` and `consolidate show`) never create a database. Without
+  one, most of them fail with `memory index is missing; run
   refresh or remember first`; `context` and `facts review` report the status
   `missing_index`, `workspace query` marks the source `unavailable`, and
   `webhook list` prints `[]`.
@@ -333,6 +335,34 @@ trace-brain facts check-stale
 checked=8 verified=6 stale_missing=2 poisoned=0
   [stale_missing] ParseConfig defined_in internal/old/config.go (fact=fact-eb5b3d6d5c5232aeba82befa4ae86bfc)
 ```
+
+## Consolidation
+
+See [consolidation.md](consolidation.md) for the rules behind the queue. Every
+subcommand accepts `--help`; `--db` is global.
+
+| Command | Meaning |
+| --- | --- |
+| `consolidate scan [--json]` | Queue deterministic merge and supersede proposals |
+| `consolidate synthesize --query WORDS --model MODEL [--endpoint ORIGIN] [--scope S] [--limit N] [--json]` | Queue a synthesized note from an explicit local Ollama model (evidence 2-8) |
+| `consolidate distill [--session ID] [--limit N] [--json]` | Queue lessons from imported sessions with offline rules |
+| `consolidate review [--state pending] [--kind KIND] [--limit N] [--json]` | List proposals; states are `pending`, `applied`, `rejected`, `undone` or `all` |
+| `consolidate show ID [--undo]` | Print one proposal with its payload as JSON; `--undo` adds the stored undo record |
+| `consolidate apply ID` | Apply a pending proposal and record its undo |
+| `consolidate reject ID` | Dismiss a pending proposal |
+| `consolidate undo ID` | Reverse an applied proposal |
+
+```sh
+trace-brain consolidate scan
+trace-brain consolidate review --state pending
+trace-brain consolidate show con-...
+trace-brain consolidate apply con-...
+trace-brain consolidate undo con-...
+```
+
+Text output of `scan` and `distill` is a one-line summary; `review` prints one
+line per proposal. `--json` prints protocol-style JSON. `show`, `apply`, `reject`
+and `undo` print JSON.
 
 ## Workspaces
 

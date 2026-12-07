@@ -19,6 +19,7 @@ assertion, query and evidence results are marked `"source_verified": false`.
 - [Evidence](#evidence)
 - [Automatic extraction](#automatic-extraction)
 - [Invalidation](#invalidation)
+- [Retracting contradictory claims](#retracting-contradictory-claims)
 - [Learned extraction](#learned-extraction)
 - [Relationships](#relationships)
 - [Review as of a date](#review-as-of-a-date)
@@ -227,6 +228,15 @@ Work budget:
   database accepts, and reports `budget_exhausted`. The rest stays available for
   manual assertions.
 - An extraction error is reported as `facts.error` and never fails the import.
+
+## Retracting contradictory claims
+
+Read-time invalidation never rewrites a claim, and manual claims are never
+closed automatically. `trace-brain consolidate scan` queues a supersede proposal
+when a still-open claim is contradicted by a later one. `consolidate review`
+lists it, `consolidate apply` retracts the older claim at the current time, and
+`consolidate undo` reopens it. Earlier `--known-at` queries still see the claim
+after a retraction. See [consolidation.md](consolidation.md#deterministic-scan-rules).
 
 ## Learned extraction
 

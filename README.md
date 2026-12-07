@@ -44,6 +44,9 @@ relevant.
 - Local document ingest: Markdown, plain text, reStructuredText, DOCX, PDF, XLSX, PPTX.
 - Temporal facts: manual assertions with captured evidence, automatic offline rule
   extraction, validity time and recorded time, supersession and retraction.
+- A reversible consolidation queue: deterministic duplicate merges and claim
+  supersessions, opt-in local-model synthesis, and session distillation, each
+  reviewed before it is applied and undoable afterwards.
 - An MCP stdio server with 14 tools, plus 2 opt-in tools.
 - Secret redaction with keyed markers, using the same per-install key as the Trace CLI.
 - Prompt-injection warnings and stale-fact verification against trace-graph.
@@ -287,6 +290,7 @@ otherwise. Files written with `-o` get owner-only permissions.
 | Search | `recall`, `query`, `brief`, `context`, `embed`, `semantic` |
 | Documents | `documents sync`, `documents ingest`, `documents list`, `documents forget-source` (`docs` is an alias) |
 | Facts | `facts`, `facts assert`, `facts query`, `facts graph`, `facts evidence`, `facts retract`, `facts forget`, `facts extract`, `facts review`, `facts check-stale` |
+| Consolidation | `consolidate scan`, `consolidate synthesize`, `consolidate distill`, `consolidate review`, `consolidate show`, `consolidate apply`, `consolidate reject`, `consolidate undo` |
 | Workspaces | `workspace query`, `workspace create`, `workspace add`, `workspace refresh`, `workspace inspect` |
 | Output | `export`, `viz` |
 | Integration | `mcp`, `webhook add`, `webhook list`, `webhook remove`, `completion` |
@@ -348,6 +352,7 @@ reports which redaction key is in use.
 | [docs/ingest.md](docs/ingest.md) | Trace import, session extraction, documents and patterns |
 | [docs/search.md](docs/search.md) | Keyword ranking, recency tuning, learned embeddings and hybrid search |
 | [docs/facts.md](docs/facts.md) | Temporal claims, evidence, extraction rules and invalidation |
+| [docs/consolidation.md](docs/consolidation.md) | The review queue, merges, supersession, synthesis and session distillation |
 | [docs/privacy.md](docs/privacy.md) | Redaction, the shared key, injection warnings, stale-fact checks, network policy |
 | [docs/workspaces.md](docs/workspaces.md) | Searching several repositories' memories |
 | [docs/webhooks.md](docs/webhooks.md) | Signed outbound notifications |

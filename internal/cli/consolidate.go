@@ -15,7 +15,7 @@ import (
 
 func consolidateCmd() *cobra.Command {
 	parent := &cobra.Command{Use: "consolidate", Short: "Review and apply reversible memory consolidation and session distillation"}
-	parent.AddCommand(consolidateScanCmd(), consolidateSynthesizeCmd(), consolidateReviewCmd(),
+	parent.AddCommand(consolidateScanCmd(), consolidateSynthesizeCmd(), consolidateDistillCmd(), consolidateReviewCmd(),
 		consolidateShowCmd(), consolidateApplyCmd(), consolidateRejectCmd(), consolidateUndoCmd())
 	return parent
 }
@@ -87,7 +87,8 @@ func consolidateReviewCmd() *cobra.Command {
 }
 
 func consolidateShowCmd() *cobra.Command {
-	return &cobra.Command{Use: "show ID", Args: cobra.ExactArgs(1), Short: "Print one proposal with its inputs and evidence links as JSON", RunE: func(cmd *cobra.Command, args []string) error {
+	var withUndo bool
+	cmd := &cobra.Command{Use: "show ID", Args: cobra.ExactArgs(1), Short: "Print one proposal with its inputs and evidence links as JSON", RunE: func(cmd *cobra.Command, args []string) error {
 		db, err := readMemoryDB()
 		if err != nil {
 			return err
@@ -99,8 +100,18 @@ func consolidateShowCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(entry)
+		out := map[string]any{"proposal": entry}
+		if withUndo {
+			record, err := store.ConsolidationUndoRecord(ctx, db, args[0])
+			if err != nil {
+				return err
+			}
+			out["undo"] = record
+		}
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
 	}}
+	cmd.Flags().BoolVar(&withUndo, "undo", false, "also print the undo record kept for an applied proposal")
+	return cmd
 }
 
 func consolidateApplyCmd() *cobra.Command {
@@ -234,6 +245,21 @@ func consolidateSynthesizeCmd() *cobra.Command {
 		if limit < 2 || limit > store.MaxSynthesisEvidence {
 			return fmt.Errorf("synthesis limit must be 2–%d", store.MaxSynthesisEvidence)
 		}
+		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
+		defer cancel()
+		db, err := openDB()
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		results, err := store.Search(ctx, db, store.SearchOpts{Query: query, Limit: limit, ExcludeDocuments: true})
+		if err != nil {
+			return err
+		}
+		prompt, evidence := synthesisPrompt(results)
+		if len(evidence) < 2 {
+			return fmt.Errorf("synthesis needs at least two matching memories, found %d", len(evidence))
+		}
 		if err := semantic.ValidateModel(model); err != nil {
 			return err
 		}
@@ -251,24 +277,9 @@ func consolidateSynthesizeCmd() *cobra.Command {
 		if provider.Origin() != expected {
 			return fmt.Errorf("synthesis origin differs from the configured local endpoint")
 		}
-		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
-		defer cancel()
 		digest, err := provider.Digest(ctx, model)
 		if err != nil {
 			return err
-		}
-		db, err := openDB()
-		if err != nil {
-			return err
-		}
-		defer db.Close()
-		results, err := store.Search(ctx, db, store.SearchOpts{Query: query, Limit: limit, ExcludeDocuments: true})
-		if err != nil {
-			return err
-		}
-		prompt, evidence := synthesisPrompt(results)
-		if len(evidence) < 2 {
-			return fmt.Errorf("synthesis needs at least two matching memories, found %d", len(evidence))
 		}
 		output, err := provider.Generate(ctx, model, prompt, synthesisSchema)
 		if err != nil {

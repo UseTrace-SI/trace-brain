@@ -134,26 +134,29 @@ func Rules(in Input) []Claim {
 	return append(claims, references...)
 }
 
+// claimGroups names the last-wins groups a claim belongs to: an exclusive
+// subject/predicate pair, and a negation pair about one subject and value.
+func claimGroups(c Claim) []string {
+	keys := []string{}
+	if c.Exclusive {
+		keys = append(keys, "exclusive\x00"+c.Subject+"\x00"+c.Predicate)
+	}
+	if negation := Negation(c.Predicate); negation != "" {
+		pair := []string{c.Predicate, negation}
+		sort.Strings(pair)
+		keys = append(keys, "negation\x00"+c.Subject+"\x00"+c.Object+"\x00"+pair[0])
+	}
+	return keys
+}
+
 // Dedupe drops repeated triples and keeps, within one memory, only the last
 // statement of each exclusive subject/predicate pair and of each negation pair
 // about the same subject and value, so "npm install x … npm uninstall x" or
 // "we use X … we no longer use X" yield only the later statement.
 func Dedupe(claims []Claim) []Claim {
-	groups := func(c Claim) []string {
-		keys := []string{}
-		if c.Exclusive {
-			keys = append(keys, "exclusive\x00"+c.Subject+"\x00"+c.Predicate)
-		}
-		if negation := Negation(c.Predicate); negation != "" {
-			pair := []string{c.Predicate, negation}
-			sort.Strings(pair)
-			keys = append(keys, "negation\x00"+c.Subject+"\x00"+c.Object+"\x00"+pair[0])
-		}
-		return keys
-	}
 	last := map[string]int{}
 	for i, c := range claims {
-		for _, key := range groups(c) {
+		for _, key := range claimGroups(c) {
 			last[key] = i
 		}
 	}
@@ -161,7 +164,7 @@ func Dedupe(claims []Claim) []Claim {
 	out := []Claim{}
 	for i, c := range claims {
 		superseded := false
-		for _, key := range groups(c) {
+		for _, key := range claimGroups(c) {
 			superseded = superseded || last[key] != i
 		}
 		key := c.Subject + "\x00" + c.Predicate + "\x00" + c.Object
@@ -170,6 +173,54 @@ func Dedupe(claims []Claim) []Claim {
 		}
 		seen[key] = true
 		out = append(out, c)
+	}
+	return out
+}
+
+// Lesson is one claim that survives contradiction resolution across a session,
+// with the indexes of every input claim that stated it.
+type Lesson struct {
+	Claim       Claim
+	Occurrences []int
+}
+
+// Lessons resolves claims collected in time order across several turns. It
+// applies the same last-wins rules as Dedupe (an exclusive subject/predicate
+// keeps its latest value and a negation pair keeps its latest statement), but
+// identical restatements coalesce into one lesson that keeps every occurrence
+// and the latest quote. A session that first decides X and later reverses it
+// therefore yields only the final decision.
+func Lessons(claims []Claim) []Lesson {
+	type entry struct {
+		claim       Claim
+		occurrences []int
+	}
+	entries := []*entry{}
+	identity := map[string]int{}
+	last := map[string]int{}
+	for i, c := range claims {
+		key := c.Subject + "\x00" + c.Predicate + "\x00" + c.Object
+		j, ok := identity[key]
+		if !ok {
+			j = len(entries)
+			identity[key] = j
+			entries = append(entries, &entry{claim: c})
+		}
+		entries[j].claim = c
+		entries[j].occurrences = append(entries[j].occurrences, i)
+		for _, group := range claimGroups(c) {
+			last[group] = j
+		}
+	}
+	out := []Lesson{}
+	for i, e := range entries {
+		superseded := false
+		for _, group := range claimGroups(e.claim) {
+			superseded = superseded || last[group] != i
+		}
+		if !superseded {
+			out = append(out, Lesson{Claim: e.claim, Occurrences: e.occurrences})
+		}
 	}
 	return out
 }
