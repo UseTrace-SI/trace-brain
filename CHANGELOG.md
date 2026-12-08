@@ -7,6 +7,28 @@ trace-brain is versioned together with the Trace bundle: `trace`, `trace-brain` 
 `trace-graph` carry the same version number. Development builds that were
 distributed with the bundle before this file existed are not listed here.
 
+## [Unreleased]
+
+Changes after the 0.0.1 source (`669132a`, pinned in the platform's
+`stack.lock.json` and tagged `v0.0.1`). They are not part of 0.0.1.
+
+### Added
+
+- **Consolidation review queue.** `consolidate scan` queues deterministic merges of
+  duplicate notes and supersessions of still-open contradicted claims;
+  `consolidate review` and `show` inspect them, `apply`, `reject` and `undo` decide
+  them. Every applied proposal keeps an undo record. `consolidate synthesize`
+  optionally asks an explicit local Ollama model for a higher-order note over
+  evidence-linked memories.
+- **Session distillation.** `consolidate distill` resolves the decisions and
+  lessons of imported sessions across their turns with offline rules, keeps
+  provenance to every source turn and queues them for review as durable notes.
+
+### Changed
+
+- **Memory store.** The schema version is 9 (0.0.1 writes version 8). Databases
+  migrate in place; a 0.0.1 build refuses a database written by this version.
+
 ## [0.0.1] - Unreleased
 
 This version has not been released yet. The entries below describe what it will
@@ -16,7 +38,7 @@ contain.
 
 - **Memory store.** One local SQLite database per repository with a stemmed
   full-text index, write-ahead logging and in-place schema migrations (schema
-  version 9). A database written by a newer version is refused instead of modified.
+  version 8). A database written by a newer version is refused instead of modified.
 - **Trace import.** `setup` and `refresh` import Trace sessions and turns
   idempotently, keep their session and turn IDs and remove memories whose source
   was deleted. `refresh` and `context` speak the local protocol 1 that the Trace
@@ -40,15 +62,6 @@ contain.
   derived at read time; and opt-in extraction with a local Ollama model.
 - **Stale-fact verification.** `facts check-stale` compares `defined_in` and
   `referenced_in` claims with the trace-graph index.
-- **Consolidation review queue.** `consolidate scan` queues deterministic merges of
-  duplicate notes and supersessions of still-open contradicted claims;
-  `consolidate review` and `show` inspect them, `apply`, `reject` and `undo` decide
-  them. Every applied proposal keeps an undo record. `consolidate synthesize`
-  optionally asks an explicit local Ollama model for a higher-order note over
-  evidence-linked memories.
-- **Session distillation.** `consolidate distill` resolves the decisions and
-  lessons of imported sessions across their turns with offline rules, keeps
-  provenance to every source turn and queues them for review as durable notes.
 - **MCP server.** `trace-brain mcp` serves 14 tools over stdio (`brain_search`,
   `brain_brief`, `brain_get`, `brain_remember`, `brain_update`, `brain_history`,
   `brain_forget`, `brain_facts`, `brain_fact_history`, `brain_fact_evidence`,
