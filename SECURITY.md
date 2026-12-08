@@ -7,9 +7,7 @@ Please do **not** open a public GitHub issue for a security vulnerability.
 Report it privately through GitHub Security Advisories on this repository: open the
 **Security** tab of
 [UseTrace-SI/trace-brain](https://github.com/UseTrace-SI/trace-brain/security) and
-choose **Report a vulnerability**. This is the same channel that the
-[UseTrace-SI organization policy](https://github.com/UseTrace-SI/.github/blob/main/SECURITY.md)
-names for every Trace repository. If the problem is in the Trace CLI or in
+choose **Report a vulnerability**. If the problem is in the Trace CLI or in
 trace-graph, report it on that repository instead.
 
 Include:
