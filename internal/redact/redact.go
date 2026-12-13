@@ -14,7 +14,7 @@ var patterns = []struct {
 	rx   *regexp.Regexp
 }{
 	{"private", regexp.MustCompile(`(?is)<private>.*?</private>`)},
-	{"private-key", regexp.MustCompile(`(?s)(-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----.*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|-----BEGIN PGP PRIVATE KEY BLOCK-----.*?-----END PGP PRIVATE KEY BLOCK-----)`)},
+	{"private-key", regexp.MustCompile(`(?s)(-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----(?:[^-]|-{1,4}[^-])*(?:-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|-{1,4}$)?|-----BEGIN PGP PRIVATE KEY BLOCK-----(?:[^-]|-{1,4}[^-])*(?:-----END PGP PRIVATE KEY BLOCK-----|-{1,4}$)?)`)},
 	{"aws-key", token(`(?:AKIA|ASIA)[A-Z0-9]{16}\b`)},
 	{"github-token", token(`(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{20,}\b`)},
 	{"slack-token", token(`xox[abeoprs]-[A-Za-z0-9-]{10,}\b|xapp-[0-9]-[A-Za-z0-9-]{10,}\b`)},
@@ -35,6 +35,7 @@ var patterns = []struct {
 	{"pypi-token", token(`pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}`)},
 	{"azure-client-secret", token(`[A-Za-z0-9_~.]{3}[0-9]Q~[A-Za-z0-9_~.-]{31,34}`)},
 	{"atlassian-token", token(`ATATT3[A-Za-z0-9_=-]{180,}`)},
+	{"trace-token", token(`trace_[A-Za-z0-9_-]{43}`)},
 	{"url-password", regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@]*:[^\s@/]+@`)},
 	// An HTTP Authorization header value: the scheme and an RFC 6750 token
 	// (Basic credentials are base64, a subset). The credential needs a digit
@@ -83,6 +84,7 @@ var patternHints = map[string][]string{
 	"pypi-token":          {"pypi-AgEIcHlwaS5vcmc"},
 	"azure-client-secret": {"Q~"},
 	"atlassian-token":     {"ATATT3"},
+	"trace-token":         {"trace_"},
 	"url-password":        {"://"},
 	"auth-header":         {"uthorization", "UTHORIZATION"},
 }
@@ -102,13 +104,13 @@ var candidate = regexp.MustCompile(`[A-Za-z0-9_+/=-]{12,}`)
 var keyContext = regexp.MustCompile(`(?i)(key|secret|token|password|passwd|api)`)
 
 func (r Redactor) Text(s string) string {
-	return r.withSupplement(s)
+	return r.withSupplement(s, false)
 }
 
 // LineText redacts a complete source blob while preserving LF positions so
 // callers can display the original Git line numbers.
 func (r Redactor) LineText(s string) string {
-	return r.text(s, true)
+	return r.withSupplement(s, true)
 }
 
 func (r Redactor) text(s string, preserveLines bool) string {

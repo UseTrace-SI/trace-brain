@@ -28,6 +28,7 @@ func ReplacePatterns(ctx context.Context, db *sql.DB, patterns []Pattern) error 
 		return err
 	}
 	now := time.Now().UnixMilli()
+	red := redact.Redactor{}
 	for i := range patterns {
 		if patterns[i].ID == "" {
 			patterns[i].ID = fmt.Sprintf("pat-%d-%d", now, i)
@@ -35,6 +36,8 @@ func ReplacePatterns(ctx context.Context, db *sql.DB, patterns []Pattern) error 
 		if patterns[i].CreatedAt == 0 {
 			patterns[i].CreatedAt = now
 		}
+		patterns[i].Pattern = red.Text(patterns[i].Pattern)
+		patterns[i].Example = red.Text(patterns[i].Example)
 		if _, err := tx.ExecContext(ctx, "INSERT INTO patterns(id,kind,pattern,count,example,created_at) VALUES(?,?,?,?,?,?)",
 			patterns[i].ID, patterns[i].Kind, patterns[i].Pattern, patterns[i].Count, patterns[i].Example, patterns[i].CreatedAt); err != nil {
 			return err
@@ -44,7 +47,7 @@ func ReplacePatterns(ctx context.Context, db *sql.DB, patterns []Pattern) error 
 }
 
 func ListPatterns(ctx context.Context, db *sql.DB) ([]Pattern, error) {
-	rows, err := db.QueryContext(ctx, "SELECT id,kind,pattern,count,COALESCE(example,''),created_at FROM patterns ORDER BY count DESC,pattern")
+	rows, err := db.QueryContext(ctx, "SELECT id,kind,pattern,count,COALESCE(example,''),created_at FROM patterns ORDER BY count DESC,kind ASC,pattern ASC,id ASC")
 	if err != nil {
 		return nil, err
 	}

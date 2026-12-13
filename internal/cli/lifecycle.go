@@ -40,11 +40,14 @@ func getCmd() *cobra.Command {
 func updateCmd() *cobra.Command {
 	var scope string
 	cmd := &cobra.Command{Use: "update <id> <content>", Short: "Revise a manual memory, preserving local version history", Args: cobra.MinimumNArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireExistingDB(); err != nil {
+			return err
+		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		if err := store.Update(cmd.Context(), db, args[0], scope, strings.Join(args[1:], " "), time.Now().UnixMilli()); err != nil {
 			return err
 		}
@@ -55,11 +58,14 @@ func updateCmd() *cobra.Command {
 }
 func forgetCmd() *cobra.Command {
 	return &cobra.Command{Use: "forget <id>", Short: "Delete a memory and its local revisions, vectors and import links", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireExistingDB(); err != nil {
+			return err
+		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		if err := store.Forget(cmd.Context(), db, args[0]); err != nil {
 			return err
 		}

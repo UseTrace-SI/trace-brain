@@ -413,7 +413,7 @@ See [webhooks.md](webhooks.md).
 
 | Command | Meaning |
 | --- | --- |
-| `webhook add <url> --secret SECRET` | Register a signed webhook; `--secret` is required |
+| `webhook add <url> (--secret-env VAR \| --secret-stdin \| --secret SECRET)` | Register a signed webhook; a signing secret is required |
 | `webhook list` | List registered webhooks; secrets are shown as `[redacted]` |
 | `webhook remove <id-or-url>` | Remove a webhook |
 

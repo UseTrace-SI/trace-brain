@@ -13,14 +13,16 @@ outbound notifications; they are not a way to send data into trace-brain.
 ## Managing webhooks
 
 ```sh
-trace-brain webhook add https://hooks.example.com/trace-brain --secret "$WEBHOOK_SECRET"
+trace-brain webhook add https://hooks.example.com/trace-brain --secret-env WEBHOOK_SECRET
+# Or pipe the secret via stdin (avoids exposing it in process arguments):
+printf '%s' "$WEBHOOK_SECRET" | trace-brain webhook add https://hooks.example.com/trace-brain --secret-stdin
 trace-brain webhook list
 trace-brain webhook remove https://hooks.example.com/trace-brain
 ```
 
 | Command | Meaning |
 | --- | --- |
-| `webhook add <url> --secret SECRET` | Register a URL. `--secret` is required and is used to sign every delivery. |
+| `webhook add <url> (--secret-env VAR \| --secret-stdin \| --secret SECRET)` | Register a URL. A signing secret is required; prefer `--secret-env` or `--secret-stdin` so secrets stay out of command lines and shell history. |
 | `webhook list` | Print the registered webhooks as JSON. The secret is shown as `[redacted]`. |
 | `webhook remove <id-or-url>` | Remove a webhook by its ID (`wh-...`) or its URL. |
 
@@ -28,9 +30,10 @@ trace-brain webhook remove https://hooks.example.com/trace-brain
 {"id":"wh-4e74da41bdfe6fcb","url":"http://127.0.0.1:18765/hook","secret":"[redacted]","created_at":1796536601660}
 ```
 
-A database holds at most 16 webhooks. Webhooks belong to the memory database you
-select with `--db`. The secret is stored in that database so that deliveries can be
-signed.
+A database holds at most 16 webhooks. Webhooks are keyed to the memory database you
+select with `--db` and stored outside the repository in your private user state
+(`~/.trace/brain/webhooks.json`, mode `0600`) so signing secrets stay out of project
+databases.
 
 ## Events
 

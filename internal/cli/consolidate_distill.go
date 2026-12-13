@@ -19,7 +19,7 @@ func consolidateDistillCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Second)
 		defer cancel()
 		report, err := store.ScanSessionDistillation(ctx, db, session, limit, time.Now().UnixMilli())

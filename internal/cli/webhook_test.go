@@ -112,3 +112,52 @@ func TestWebhookHelpDescribesEgress(t *testing.T) {
 		}
 	}
 }
+
+func TestWebhookAddSupportsSecretEnvAndSecretStdin(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TRACE_HOME", t.TempDir())
+	t.Setenv("TEST_WEBHOOK_HMAC_SECRET", "env-secret-value")
+	database := filepath.Join(t.TempDir(), "memory.db")
+
+	run := func(stdin string, args ...string) (string, error) {
+		var out, errOut bytes.Buffer
+		cmd := newRoot()
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		if stdin != "" {
+			cmd.SetIn(strings.NewReader(stdin))
+		}
+		cmd.SetArgs(append([]string{"--db", database}, args...))
+		err := cmd.Execute()
+		return out.String() + errOut.String(), err
+	}
+	// Missing secret flag fails clearly.
+	if _, err := run("", "webhook", "add", "https://hooks.example.invalid/a", "--allow-egress"); err == nil {
+		t.Fatal("expected error when no secret source is provided")
+	}
+	// Conflicting secret flags fail clearly.
+	if _, err := run("", "webhook", "add", "https://hooks.example.invalid/a", "--secret", "x", "--secret-env", "TEST_WEBHOOK_HMAC_SECRET", "--allow-egress"); err == nil {
+		t.Fatal("expected error when multiple secret flags are passed")
+	}
+	// --secret-env succeeds without echoing the secret.
+	out, err := run("", "webhook", "add", "https://hooks.example.invalid/env", "--secret-env", "TEST_WEBHOOK_HMAC_SECRET", "--allow-egress")
+	if err != nil || strings.Contains(out, "env-secret-value") {
+		t.Fatalf("--secret-env failed or leaked secret: %v %q", err, out)
+	}
+	// --secret-stdin succeeds without echoing the secret.
+	out, err = run("stdin-secret-value\n", "webhook", "add", "https://hooks.example.invalid/stdin", "--secret-stdin", "--allow-egress")
+	if err != nil || strings.Contains(out, "stdin-secret-value") {
+		t.Fatalf("--secret-stdin failed or leaked secret: %v %q", err, out)
+	}
+	key, err := store.WebhookDatabaseKey(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks, err := store.ListWebhooks(key)
+	if err != nil || len(hooks) != 2 {
+		t.Fatalf("expected 2 stored webhooks, got %d (%v)", len(hooks), err)
+	}
+	if hooks[0].Secret != "env-secret-value" || hooks[1].Secret != "stdin-secret-value" {
+		t.Fatalf("stored secrets did not match env/stdin inputs: %+v", hooks)
+	}
+}

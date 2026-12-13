@@ -18,6 +18,10 @@ import (
 )
 
 func importTrace(ctx context.Context, out io.Writer, path, agentCmd string, extract bool) error {
+	return importTraceTo(ctx, out, dbPath, path, agentCmd, extract)
+}
+
+func importTraceTo(ctx context.Context, out io.Writer, targetDB, path, agentCmd string, extract bool) error {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return err
@@ -31,11 +35,11 @@ func importTrace(ctx context.Context, out io.Writer, path, agentCmd string, extr
 		return err
 	}
 	defer src.Close()
-	db, err := openDB()
+	db, err := openDBAt(targetDB)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer closeDB(db)
 	var tx *sql.Tx
 	if !extract {
 		tx, err = db.BeginTx(ctx, nil)
@@ -169,6 +173,7 @@ ON CONFLICT(source_db,source,entity_kind,entity_id) DO UPDATE SET fingerprint=ex
 		}
 		return true, nil
 	}
+	red := redact.Redactor{}
 	rows, err := src.QueryContext(ctx, "SELECT id, agent, worktree, started_at FROM sessions")
 	if err != nil {
 		return err
@@ -181,7 +186,7 @@ ON CONFLICT(source_db,source,entity_kind,entity_id) DO UPDATE SET fingerprint=ex
 			rows.Close()
 			return err
 		}
-		content := fmt.Sprintf("Session %s: agent=%s worktree=%s started=%d", sid, agent, worktree, started)
+		content := fmt.Sprintf("Session %s: agent=%s worktree=%s started=%d", red.Text(sid), red.Text(agent), red.Text(worktree), started)
 		if extract {
 			evidence, err := sessionEvidence(ctx, src, sid, agent, started, changeExclusions(path))
 			if err != nil {
@@ -229,9 +234,12 @@ ON CONFLICT(source_db,source,entity_kind,entity_id) DO UPDATE SET fingerprint=ex
 				rows.Close()
 				return err
 			}
-			content := fmt.Sprintf("Turn %s (session %s, seq %d): %s", tid, sid, seq, prompt.String)
+			// Redact prompt and reasoning before assembling so <private> blocks
+			// or secrets are masked before BoundImportedContent truncates large turns.
+			promptText := red.Text(prompt.String)
+			content := fmt.Sprintf("Turn %s (session %s, seq %d): %s", red.Text(tid), red.Text(sid), seq, promptText)
 			if reasoning.String != "" {
-				content += " | reasoning: " + reasoning.String
+				content += " | reasoning: " + red.Text(reasoning.String)
 			}
 			changed, err := save("turns", tid, sid, tid, content)
 			if err != nil {

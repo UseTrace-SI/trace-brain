@@ -30,28 +30,28 @@ type historyOutput struct {
 	Revisions []store.Revision `json:"revisions"`
 }
 
-func (s *Server) get(ctx context.Context, _ *mcp.CallToolRequest, in memoryID) (*mcp.CallToolResult, store.Memory, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	m, err := store.Get(ctx, s.DB, in.ID)
+func (s *Server) get(ctx context.Context, _ *mcp.CallToolRequest, in memoryID) (res *mcp.CallToolResult, m store.Memory, err error) {
+	ctx, finish := withToolDeadline(ctx, "brain_get")
+	defer func() { err = finish(err) }()
+	m, err = store.Get(ctx, s.DB, in.ID)
 	return nil, m, err
 }
-func (s *Server) update(ctx context.Context, _ *mcp.CallToolRequest, in updateInput) (*mcp.CallToolResult, updateOutput, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	err := store.Update(ctx, s.DB, in.ID, in.Scope, in.Content, time.Now().UnixMilli())
+func (s *Server) update(ctx context.Context, _ *mcp.CallToolRequest, in updateInput) (res *mcp.CallToolResult, out updateOutput, err error) {
+	ctx, finish := withToolDeadline(ctx, "brain_update")
+	defer func() { err = finish(err) }()
+	err = store.Update(ctx, s.DB, in.ID, in.Scope, in.Content, time.Now().UnixMilli())
 	return nil, updateOutput{ID: in.ID, Updated: err == nil}, err
 }
-func (s *Server) forget(ctx context.Context, _ *mcp.CallToolRequest, in memoryID) (*mcp.CallToolResult, forgetOutput, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	err := store.Forget(ctx, s.DB, in.ID)
+func (s *Server) forget(ctx context.Context, _ *mcp.CallToolRequest, in memoryID) (res *mcp.CallToolResult, out forgetOutput, err error) {
+	ctx, finish := withToolDeadline(ctx, "brain_forget")
+	defer func() { err = finish(err) }()
+	err = store.Forget(ctx, s.DB, in.ID)
 	return nil, forgetOutput{ID: in.ID, Forgotten: err == nil, SourceUnchanged: true}, err
 }
-func (s *Server) history(ctx context.Context, _ *mcp.CallToolRequest, in memoryID) (*mcp.CallToolResult, historyOutput, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if _, err := store.Get(ctx, s.DB, in.ID); err != nil {
+func (s *Server) history(ctx context.Context, _ *mcp.CallToolRequest, in memoryID) (res *mcp.CallToolResult, out historyOutput, err error) {
+	ctx, finish := withToolDeadline(ctx, "brain_history")
+	defer func() { err = finish(err) }()
+	if _, err = store.Get(ctx, s.DB, in.ID); err != nil {
 		return nil, historyOutput{}, err
 	}
 	items, err := store.History(ctx, s.DB, in.ID)

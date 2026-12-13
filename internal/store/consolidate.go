@@ -285,6 +285,23 @@ type openClaim struct {
 	retracted bool
 }
 
+func canonicalPredicateFamily(predicate string) string {
+	if neg := extract.Negation(predicate); neg != "" && neg < predicate {
+		return neg
+	}
+	return predicate
+}
+
+func claimPrecedes(older, newer openClaim) bool {
+	if older.validFrom != newer.validFrom {
+		return older.validFrom < newer.validFrom
+	}
+	if older.recorded != newer.recorded {
+		return older.recorded < newer.recorded
+	}
+	return older.id < newer.id
+}
+
 func contradictsClaim(older, newer openClaim) bool {
 	if older.scope != newer.scope || older.subject != newer.subject {
 		return false
@@ -306,7 +323,7 @@ func scanSupersedeProposals(ctx context.Context, tx *sql.Tx, at int64, budget in
 	rows, err := tx.QueryContext(ctx, `SELECT f.id,f.scope,f.subject,f.predicate,f.object,f.valid_from,f.recorded_at,
 f.is_exclusive,f.valid_to IS NOT NULL,EXISTS(SELECT 1 FROM fact_sources s WHERE s.fact_id=f.id)
 FROM facts f WHERE f.retracted_at IS NULL AND f.recorded_at<=?
-ORDER BY f.scope,f.subject,f.predicate,f.valid_from,f.recorded_at,f.id LIMIT 10001`, at)
+ORDER BY f.scope,f.subject,f.valid_from,f.recorded_at,f.id LIMIT 10001`, at)
 	if err != nil {
 		return 0, 0, false, err
 	}
@@ -323,7 +340,7 @@ ORDER BY f.scope,f.subject,f.predicate,f.valid_from,f.recorded_at,f.id LIMIT 100
 			truncated = true
 			break
 		}
-		key := c.scope + "\x00" + c.subject + "\x00" + c.predicate
+		key := c.scope + "\x00" + c.subject + "\x00" + canonicalPredicateFamily(c.predicate)
 		groups[key] = append(groups[key], c)
 	}
 	err = rows.Err()
@@ -341,31 +358,41 @@ ORDER BY f.scope,f.subject,f.predicate,f.valid_from,f.recorded_at,f.id LIMIT 100
 		if len(group) < 2 {
 			continue
 		}
-		newer := group[len(group)-1]
-		for _, older := range group[:len(group)-1] {
-			if queued+existing >= budget {
-				return queued, existing, true, nil
-			}
-			if older.explicit || !contradictsClaim(older, newer) {
+		sort.Slice(group, func(i, j int) bool {
+			return claimPrecedes(group[i], group[j])
+		})
+		for i := 0; i < len(group)-1; i++ {
+			older := group[i]
+			if older.explicit {
 				continue
 			}
-			// A later start closes an extracted claim at read time; only
-			// manual claims and identical starts remain visibly open.
-			if older.extracted && older.validFrom < newer.validFrom {
-				continue
-			}
-			summary := fmt.Sprintf("retract %s (fact %s) in favor of %s (fact %s)",
-				consolidationSnippet(older.subject+" "+older.predicate+" "+older.object), older.id,
-				consolidationSnippet(newer.subject+" "+newer.predicate+" "+newer.object), newer.id)
-			added, err := queueConsolidation(ctx, tx, ConsolidationSupersede, "supersede\x00"+older.id+"\x00"+newer.id, summary,
-				ConsolidationPayload{Scope: older.scope, OlderFactID: older.id, NewerFactID: newer.id}, at)
-			if err != nil {
-				return queued, existing, false, err
-			}
-			if added {
-				queued++
-			} else {
-				existing++
+			for j := len(group) - 1; j > i; j-- {
+				newer := group[j]
+				if !contradictsClaim(older, newer) {
+					continue
+				}
+				// A later start closes an extracted claim at read time; only
+				// manual claims and identical starts remain visibly open.
+				if older.extracted && older.validFrom < newer.validFrom {
+					break
+				}
+				if queued+existing >= budget {
+					return queued, existing, true, nil
+				}
+				summary := fmt.Sprintf("retract %s (fact %s) in favor of %s (fact %s)",
+					consolidationSnippet(older.subject+" "+older.predicate+" "+older.object), older.id,
+					consolidationSnippet(newer.subject+" "+newer.predicate+" "+newer.object), newer.id)
+				added, err := queueConsolidation(ctx, tx, ConsolidationSupersede, "supersede\x00"+older.id+"\x00"+newer.id, summary,
+					ConsolidationPayload{Scope: older.scope, OlderFactID: older.id, NewerFactID: newer.id}, at)
+				if err != nil {
+					return queued, existing, false, err
+				}
+				if added {
+					queued++
+				} else {
+					existing++
+				}
+				break
 			}
 		}
 	}
@@ -468,6 +495,36 @@ func GetConsolidation(ctx context.Context, db queryer, id string) (Consolidation
 // yet; a writing command migrates it.
 var ErrNoConsolidationQueue = fmt.Errorf("consolidation queue is unavailable; open the database with a writing command such as doctor first")
 
+func redactConsolidationPayload(p *ConsolidationPayload, r redact.Redactor) {
+	if p == nil {
+		return
+	}
+	p.Scope = r.Text(p.Scope)
+	p.CanonicalID = r.Text(p.CanonicalID)
+	p.DuplicateID = r.Text(p.DuplicateID)
+	p.OlderFactID = r.Text(p.OlderFactID)
+	p.NewerFactID = r.Text(p.NewerFactID)
+	p.Note = r.Text(p.Note)
+	p.Model = r.Text(p.Model)
+	p.ModelDigest = r.Text(p.ModelDigest)
+	p.SessionID = r.Text(p.SessionID)
+	for i := range p.Evidence {
+		p.Evidence[i] = r.Text(p.Evidence[i])
+	}
+	for i := range p.TurnIDs {
+		p.TurnIDs[i] = r.Text(p.TurnIDs[i])
+	}
+	for i := range p.MemoryIDs {
+		p.MemoryIDs[i] = r.Text(p.MemoryIDs[i])
+	}
+	if p.Claim != nil {
+		p.Claim.Subject = r.Text(p.Claim.Subject)
+		p.Claim.Predicate = r.Text(p.Claim.Predicate)
+		p.Claim.Object = r.Text(p.Claim.Object)
+		p.Claim.Quote = r.Text(p.Claim.Quote)
+	}
+}
+
 func readConsolidation(ctx context.Context, q queryer, id string) (Consolidation, error) {
 	var (
 		entry   Consolidation
@@ -489,8 +546,10 @@ FROM consolidation WHERE id=?`, id).Scan(&entry.ID, &entry.Kind, &entry.State, &
 	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
 		return entry, fmt.Errorf("reading consolidation payload: %w", err)
 	}
+	r := redact.Redactor{}
+	redactConsolidationPayload(&decoded, r)
 	entry.Payload = &decoded
-	entry.Summary = (redact.Redactor{}).Text(entry.Summary)
+	entry.Summary = r.Text(entry.Summary)
 	return entry, nil
 }
 
@@ -790,7 +849,7 @@ FROM facts WHERE id=?`, id).Scan(&c.id, &c.scope, &c.subject, &c.predicate, &c.o
 	if err != nil {
 		return undo, err
 	}
-	if older.retracted || latest.retracted || older.recorded > latest.recorded || !contradictsClaim(older, latest) {
+	if older.retracted || latest.retracted || !claimPrecedes(older, latest) || !contradictsClaim(older, latest) {
 		return undo, fmt.Errorf("claims are no longer contradictory")
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE facts SET retracted_at=? WHERE id=? AND retracted_at IS NULL", at, p.OlderFactID); err != nil {
@@ -857,7 +916,11 @@ func ConsolidationUndoRecord(ctx context.Context, db queryer, id string) (json.R
 	if !undo.Valid {
 		return nil, fmt.Errorf("consolidation %s has no undo record", id)
 	}
-	return json.RawMessage(undo.String), nil
+	redacted, err := (redact.Redactor{}).JSON([]byte(undo.String))
+	if err != nil {
+		return nil, fmt.Errorf("redacting consolidation undo record: %w", err)
+	}
+	return json.RawMessage(redacted), nil
 }
 
 // RejectConsolidation dismisses a pending proposal. Its deterministic key stays

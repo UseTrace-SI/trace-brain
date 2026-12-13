@@ -222,3 +222,32 @@ func TestSemanticScanCapFailsWithoutPartialRanking(t *testing.T) {
 		t.Fatal("legacy scan cap missing", err)
 	}
 }
+
+func TestSemanticTopKHeapSelectionAndMemoriesSourceSessionIndex(t *testing.T) {
+	db := searchDB(t)
+	// Verify memories(source, session_id) index was created by schema migration.
+	var idxCount int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='index' AND name='memories_source_session'").Scan(&idxCount); err != nil || idxCount != 1 {
+		t.Fatalf("expected memories_source_session index, got count=%d err=%v", idxCount, err)
+	}
+	// Seed 250 memories with varying cosine scores against query vector [1, 0].
+	for i := 0; i < 250; i++ {
+		angle := float64(i) * (math.Pi / 2 / 250.0)
+		vec := []float32{float32(math.Cos(angle)), float32(math.Sin(angle))}
+		searchSeed(t, db, fmt.Sprintf("m-%03d", i), "project", fmt.Sprintf("note %d", i), int64(i+1), vec)
+	}
+	in := SearchRequest{Query: "test", Model: "test:1", Scope: "project", Limit: 5, MinScore: -1}
+	out, err := Search(context.Background(), db, &searchModel{}, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Memories) != 5 || out.IndexedMemories != 250 {
+		t.Fatalf("unexpected top-K result: len=%d indexed=%d", len(out.Memories), out.IndexedMemories)
+	}
+	for i := 0; i < 5; i++ {
+		want := fmt.Sprintf("m-%03d", i)
+		if out.Memories[i].ID != want {
+			t.Fatalf("top-K rank %d = %s, want %s", i, out.Memories[i].ID, want)
+		}
+	}
+}

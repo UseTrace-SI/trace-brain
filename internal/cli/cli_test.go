@@ -2,10 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 )
@@ -72,4 +77,94 @@ func TestStoreRoundTrip(t *testing.T) {
 		t.Fatalf("count=%d err=%v", n, err)
 	}
 	_ = os.Remove
+}
+
+func TestReadOnlyAndMutatingByIDCommandsDoNotCreateMissingDB(t *testing.T) {
+	base := t.TempDir()
+	missing := filepath.Join(base, "absent", "memory.db")
+	commands := [][]string{
+		{"status"},
+		{"recall", "hello"},
+		{"query", "hello"},
+		{"overview"},
+		{"brief", "hello"},
+		{"dash"},
+		{"viz"},
+		{"update", "mem-missing", "new text"},
+		{"forget", "mem-missing"},
+		{"facts", "forget", "fact-0123456789abcdef0123456789abcdef"},
+		{"facts", "assert", "sub", "uses", "obj", "--evidence", "mem-missing"},
+		{"consolidate", "apply", "con-0123456789abcdef0123456789abcdef"},
+		{"consolidate", "reject", "con-0123456789abcdef0123456789abcdef"},
+		{"consolidate", "undo", "con-0123456789abcdef0123456789abcdef"},
+	}
+	for _, args := range commands {
+		var out bytes.Buffer
+		cmd := newRoot()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"--db", missing}, args...))
+		if err := cmd.Execute(); err == nil {
+			t.Fatalf("%v succeeded on missing DB", args)
+		}
+		if _, err := os.Stat(missing); !os.IsNotExist(err) {
+			t.Fatalf("%v created missing DB file", args)
+		}
+		if _, err := os.Stat(filepath.Dir(missing)); !os.IsNotExist(err) {
+			t.Fatalf("%v created missing DB parent directory", args)
+		}
+	}
+}
+
+func TestWatchZombieStartupDetectionAndTransientPollRetry(t *testing.T) {
+	// 1. Early child exit must fail promptly (reaping zombie) rather than timing out.
+	if runtime.GOOS != "windows" {
+		pidPath := filepath.Join(t.TempDir(), "test.watch.pid")
+		child := exec.Command("sh", "-c", "exit 1")
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		err := waitForWatcherReady(pidPath, child, 5*time.Second)
+		elapsed := time.Since(start)
+		if err == nil || !strings.Contains(err.Error(), "exited early") {
+			t.Fatalf("expected early exit error, got %v", err)
+		}
+		if elapsed > 2*time.Second {
+			t.Fatalf("waitForWatcherReady hung for %s on zombie child", elapsed)
+		}
+	}
+
+	// 2. Transient poll errors must retry instead of terminating the watcher.
+	path := filepath.Join(t.TempDir(), "memory.db")
+	var attempts atomic.Int32
+	succeeded := make(chan struct{})
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		done <- runWatcher(ctx, path, 20*time.Millisecond, func(context.Context) error {
+			n := attempts.Add(1)
+			if n <= 2 {
+				return os.ErrNotExist
+			}
+			if n == 3 {
+				close(succeeded)
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-succeeded:
+	case err := <-done:
+		t.Fatalf("watcher exited on transient poll error after %d attempts: %v", attempts.Load(), err)
+	case <-time.After(3 * time.Second):
+		t.Fatalf("watcher did not retry transient poll errors (attempts=%d)", attempts.Load())
+	}
+	if err := stopWatcher(path); err != nil {
+		t.Fatalf("stopWatcher: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("watcher exited with error after stop: %v", err)
+	}
 }

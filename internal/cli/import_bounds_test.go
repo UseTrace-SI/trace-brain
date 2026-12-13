@@ -82,3 +82,35 @@ func TestRegressionImportBoundsOversizedAndMalformedTurnsWithoutBlockingHistory(
 		t.Fatalf("bounded import is not idempotent: %q", got)
 	}
 }
+
+func TestRegressionSessionEvidenceRedactsBeforeTruncationAndNoHTMLEscape(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "trace.db")
+	src, err := sql.Open("sqlite", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if _, err := src.Exec(`CREATE TABLE turns(id TEXT,session_id TEXT,seq INTEGER,prompt TEXT,reasoning TEXT);`); err != nil {
+		t.Fatal(err)
+	}
+	secretToken := "ghp_abcdefghijklmnopqrstuvwxyz123456"
+	// Place both a <private> block and a token straddling the 2048-byte bound.
+	prompt := "start <private>inline-private-secret</private> " + strings.Repeat("a", 2000) + " <private>boundary-private-secret</private> " + secretToken
+	reasoning := strings.Repeat("b", 2035) + " " + secretToken + " tail"
+	if _, err := src.Exec(`INSERT INTO turns VALUES('t1','s1',1,?,?)`, prompt, reasoning); err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := sessionEvidence(context.Background(), src, "s1", "codex", 1, nil)
+	if err != nil {
+		t.Fatalf("sessionEvidence: %v", err)
+	}
+	for _, leaked := range []string{"inline-private-secret", "boundary-private-secret", secretToken, "ghp_abcdefghij", `\u003cprivate\u003e`} {
+		if strings.Contains(evidence, leaked) {
+			t.Fatalf("sessionEvidence leaked %q: %s", leaked, evidence)
+		}
+	}
+	if !strings.Contains(evidence, "⟨redacted:private:") {
+		t.Fatalf("expected private redaction marker in evidence: %s", evidence)
+	}
+}

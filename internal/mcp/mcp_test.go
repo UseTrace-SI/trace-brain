@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -327,5 +329,91 @@ func TestMemoryTools(t *testing.T) {
 	var remaining int
 	if err := db.QueryRow("SELECT count(*) FROM memory_revisions").Scan(&remaining); err != nil || remaining != 0 {
 		t.Fatalf("forgotten revisions remain: %d %v", remaining, err)
+	}
+}
+
+func TestMCPHandlersUseToolDeadlineServerInstructionsAndWebhookIsolation(t *testing.T) {
+	// 1. Verify ServerOptions.Instructions is populated on MCP initialize handshake.
+	db, err := store.Open(t.TempDir() + "/m.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close(db)
+	ctx := context.Background()
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := NewServer(db).Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	clientSession, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientSession.Close()
+	if initRes := clientSession.InitializeResult(); initRes == nil || strings.TrimSpace(initRes.Instructions) == "" {
+		t.Fatalf("expected non-empty MCP server instructions, got %+v", initRes)
+	}
+
+	// 2. Stalled/slow webhook must never fail or stall already-committed MCP writes.
+	original := mcpToolTimeout
+	mcpToolTimeout = 150 * time.Millisecond
+	defer func() { mcpToolTimeout = original }()
+	stalled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(3 * time.Second):
+		}
+	}))
+	defer stalled.Close()
+	store.AttachWebhooks(db, []store.Webhook{{ID: "wh-slow", URL: stalled.URL, Secret: "sec", CreatedAt: 1}})
+	s := New(db)
+	_, remOut, err := s.remember(ctx, nil, rememberInput{Content: "committed despite slow webhook"})
+	if err != nil || remOut.ID == "" {
+		t.Fatalf("brain_remember failed because of slow webhook: %v", err)
+	}
+	if _, _, err := s.update(ctx, nil, updateInput{ID: remOut.ID, Content: "updated despite slow webhook"}); err != nil {
+		t.Fatalf("brain_update failed because of slow webhook: %v", err)
+	}
+	if _, _, err := s.forget(ctx, nil, memoryID(remOut)); err != nil {
+		t.Fatalf("brain_forget failed because of slow webhook: %v", err)
+	}
+	store.DetachWebhooks(db)
+
+	// 3. Lifecycle and fact handlers must enforce mcpToolTimeout via withToolDeadline.
+	mcpToolTimeout = 50 * time.Millisecond
+	lockDB, err := store.Open(t.TempDir() + "/lock.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close(lockDB)
+	lockDB.SetMaxOpenConns(1)
+	holder, err := lockDB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if _, err := holder.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer holder.ExecContext(ctx, "ROLLBACK")
+
+	ls := New(lockDB)
+	parent, cancel := context.WithTimeout(ctx, 3*time.Second*raceSlowdown)
+	defer cancel()
+	for name, call := range map[string]func(context.Context) error{
+		"brain_get":           func(c context.Context) error { _, _, e := ls.get(c, nil, memoryID{ID: "m"}); return e },
+		"brain_update":        func(c context.Context) error { _, _, e := ls.update(c, nil, updateInput{ID: "m", Content: "x"}); return e },
+		"brain_forget":        func(c context.Context) error { _, _, e := ls.forget(c, nil, memoryID{ID: "m"}); return e },
+		"brain_history":       func(c context.Context) error { _, _, e := ls.history(c, nil, memoryID{ID: "m"}); return e },
+		"brain_facts":         func(c context.Context) error { _, _, e := ls.facts(c, nil, factQueryInput{}); return e },
+		"brain_fact_history":  func(c context.Context) error { _, _, e := ls.factHistory(c, nil, factHistoryInput{Subject: "a"}); return e },
+		"brain_fact_evidence": func(c context.Context) error { _, _, e := ls.factEvidence(c, nil, factEvidenceInput{ID: "fact-0123456789abcdef0123456789abcdef"}); return e },
+	} {
+		err := call(parent)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%s did not enforce withToolDeadline: %v", name, err)
+		}
 	}
 }

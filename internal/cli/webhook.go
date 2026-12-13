@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
@@ -62,11 +63,11 @@ func webhookKey() (string, error) {
 	return store.WebhookDatabaseKey(dbPath)
 }
 
-// attachWebhooks loads the registrations for dbPath so changes made through
-// db are delivered. A registry that cannot be read disables delivery and is
-// reported on standard error; it never blocks local work.
-func attachWebhooks(db *sql.DB) {
-	key, err := webhookKey()
+// attachWebhooksAt loads the registrations for targetPath so changes made
+// through db are delivered. A registry that cannot be read disables delivery
+// and is reported on standard error; it never blocks local work.
+func attachWebhooksAt(db *sql.DB, targetPath string) {
+	key, err := store.WebhookDatabaseKey(targetPath)
 	if err == nil {
 		var hooks []store.Webhook
 		if hooks, err = store.ListWebhooks(key); err == nil {
@@ -87,16 +88,58 @@ func webhookHost(raw string) string {
 func webhookCmd() *cobra.Command {
 	parent := &cobra.Command{Use: "webhook", Short: "Manage signed webhooks that send brain changes off this machine", Long: webhookLong}
 	var allowEgress bool
+	var secretFlag, secretEnv string
+	var secretStdin bool
 	add := &cobra.Command{Use: "add <url>", Args: cobra.ExactArgs(1), Short: "Register a signed webhook URL (sends memory and fact changes to it; requires --allow-egress)", RunE: func(cmd *cobra.Command, args []string) error {
-		secret, _ := cmd.Flags().GetString("secret")
+		sources := 0
+		if cmd.Flags().Changed("secret") {
+			sources++
+		}
+		if cmd.Flags().Changed("secret-env") {
+			sources++
+		}
+		if secretStdin {
+			sources++
+		}
+		if sources == 0 {
+			return fmt.Errorf("webhook secret is required: pass --secret-env, --secret-stdin, or --secret")
+		}
+		if sources > 1 {
+			return fmt.Errorf("specify only one of --secret, --secret-env, or --secret-stdin")
+		}
 		if !allowEgress {
 			return fmt.Errorf("webhooks send memory content and fact changes to %s; rerun with --allow-egress to allow this", webhookHost(args[0]))
+		}
+		secret := secretFlag
+		if cmd.Flags().Changed("secret-env") {
+			envName := strings.TrimSpace(secretEnv)
+			if envName == "" {
+				return fmt.Errorf("--secret-env requires a non-empty environment variable name")
+			}
+			val, ok := os.LookupEnv(envName)
+			if !ok || strings.TrimSpace(val) == "" {
+				return fmt.Errorf("environment variable %s is unset or empty", envName)
+			}
+			secret = val
+		} else if secretStdin {
+			const maxSecretBytes = 4096
+			raw, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), maxSecretBytes+1))
+			if err != nil {
+				return fmt.Errorf("reading webhook secret from stdin: %w", err)
+			}
+			if len(raw) > maxSecretBytes {
+				return fmt.Errorf("webhook secret exceeds %d bytes", maxSecretBytes)
+			}
+			secret = strings.TrimSpace(string(raw))
+			if secret == "" {
+				return fmt.Errorf("webhook secret from stdin is empty")
+			}
 		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		db.Close()
+		closeDB(db)
 		key, err := webhookKey()
 		if err != nil {
 			return err
@@ -108,11 +151,10 @@ func webhookCmd() *cobra.Command {
 		fmt.Fprintf(cmd.ErrOrStderr(), "trace-brain: memory and fact changes in %s will be sent to %s\n", key, webhookHost(hook.URL))
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(redactWebhook(hook))
 	}}
-	add.Flags().String("secret", "", "HMAC secret used to sign deliveries (required)")
+	add.Flags().StringVar(&secretFlag, "secret", "", "HMAC secret used to sign deliveries (prefer --secret-env or --secret-stdin to avoid exposing secrets in argv)")
+	add.Flags().StringVar(&secretEnv, "secret-env", "", "name of environment variable holding the HMAC signing secret")
+	add.Flags().BoolVar(&secretStdin, "secret-stdin", false, "read the HMAC signing secret from standard input")
 	add.Flags().BoolVar(&allowEgress, "allow-egress", false, "confirm that changes may be sent to this URL")
-	if err := add.MarkFlagRequired("secret"); err != nil {
-		panic(err)
-	}
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, Short: "List webhooks registered for this memory database", RunE: func(cmd *cobra.Command, _ []string) error {
 		key, err := webhookKey()
 		if err != nil {
@@ -162,7 +204,7 @@ func webhookCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer writable.Close()
+			defer closeDB(writable)
 			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 			defer cancel()
 			legacy, err := store.RemoveLegacyWebhook(ctx, writable, strings.TrimSpace(args[0]))
@@ -183,7 +225,7 @@ func webhookCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 		defer cancel()
 		legacy, err := store.ListLegacyWebhooks(ctx, db)

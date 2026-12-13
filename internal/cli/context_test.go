@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/UseTrace-SI/trace-brain/internal/embed"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 )
 
@@ -141,5 +142,42 @@ CREATE TABLE turns(id TEXT,session_id TEXT,seq INTEGER,prompt TEXT,reasoning TEX
 	run("refresh", "--trace-db", source)
 	if err := json.Unmarshal(run("context", "--query", "Authorization"), &got); err != nil || len(got.Memories) != 1 || !strings.Contains(got.Memories[0].Content, "changed") {
 		t.Fatalf("stale import: %+v %v", got, err)
+	}
+}
+
+func TestRegressionContextSemanticRedactsBeforeTruncation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "memory.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "ghp_abcdefghijklmnopqrstuvwxyz123456"
+	// Place a secret straddling the 2048-char boundary in a legacy unredacted row.
+	raw := "lexicalmatch " + strings.Repeat("a", 2025) + " " + secret + " tail"
+	if _, err := db.Exec("INSERT INTO memories(id,scope,content,source,created_at) VALUES('m1','project',?,'manual',1)", raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO embeddings(memory_id,dim,vector) VALUES('m1',?,?)", embed.Dim, embed.Encode(embed.Embed(raw))); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	var out bytes.Buffer
+	cmd := newRoot()
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--db", path, "context", "--semantic", "--query", "lexicalmatch"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("context --semantic failed: %v (%s)", err, out.String())
+	}
+	if strings.Contains(out.String(), "ghp_abcdefghij") || strings.Contains(out.String(), secret) {
+		t.Fatalf("context --semantic leaked secret truncated at 2048-char boundary: %s", out.String())
+	}
+	var got memoryContext
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Memories) != 1 || !got.Memories[0].ContentTruncated {
+		t.Fatalf("expected 1 truncated memory, got: %+v", got.Memories)
 	}
 }

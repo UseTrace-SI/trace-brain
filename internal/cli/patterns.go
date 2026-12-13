@@ -53,7 +53,7 @@ func patternsCmd() *cobra.Command {
 		sequenceCounts := map[string]int{}
 		sequenceExample := map[string]string{}
 
-		rows, err := src.QueryContext(ctx, "SELECT substr(prompt, 1, 8192), substr(tool_calls, 1, 8192) FROM turns LIMIT 10000")
+		rows, err := src.QueryContext(ctx, "SELECT COALESCE(prompt, ''), COALESCE(tool_calls, '') FROM turns ORDER BY id, rowid LIMIT 10000")
 		if err != nil {
 			return err
 		}
@@ -63,16 +63,17 @@ func patternsCmd() *cobra.Command {
 				rows.Close()
 				return err
 			}
-			redactedPrompt := red.Text(prompt.String)
+			redactedPrompt := redactAndBound(red, prompt.String, 8192)
 			normalized := normalizePatternText(redactedPrompt)
 			if normalized != "" {
 				promptCounts[normalized]++
 				if _, ok := promptExample[normalized]; !ok {
-					promptExample[normalized] = truncateRunes(strings.TrimSpace(redactedPrompt), 200)
+					example, _ := truncateRedactedRunes(strings.TrimSpace(redactedPrompt), 200)
+					promptExample[normalized] = example
 				}
 			}
 			names := []string{}
-			if toolCalls.Valid && strings.TrimSpace(toolCalls.String) != "" {
+			if toolCalls.Valid && len(toolCalls.String) <= 1<<20 && strings.TrimSpace(toolCalls.String) != "" {
 				var calls []toolCallSummary
 				if err := json.Unmarshal([]byte(toolCalls.String), &calls); err == nil {
 					for _, c := range calls {
@@ -130,7 +131,7 @@ func patternsCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		if err := store.ReplacePatterns(ctx, db, patterns); err != nil {
 			return err
 		}
@@ -151,18 +152,4 @@ func patternsCmd() *cobra.Command {
 
 func normalizePatternText(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
-}
-
-func truncateRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	count := 0
-	for i := range s {
-		if count == maxRunes {
-			return s[:i]
-		}
-		count++
-	}
-	return s
 }

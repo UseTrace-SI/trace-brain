@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"sort"
@@ -44,6 +43,27 @@ func indexOfficeParts(kind string, data []byte, maxBytes int) (map[string]*zip.F
 	return parts, nil
 }
 
+// sortNumberedParts sorts OOXML part paths like sheet1.xml..sheet10.xml or
+// slide1.xml..slide10.xml in numeric order instead of lexicographic order.
+func sortNumberedParts(names []string, prefix, suffix string) {
+	partNum := func(name string) (int, bool) {
+		mid := strings.TrimSuffix(strings.TrimPrefix(name, prefix), suffix)
+		n := atoiSafe(mid)
+		return n, n >= 0
+	}
+	sort.Slice(names, func(i, j int) bool {
+		ni, oki := partNum(names[i])
+		nj, okj := partNum(names[j])
+		if oki && okj && ni != nj {
+			return ni < nj
+		}
+		if oki != okj {
+			return oki
+		}
+		return names[i] < names[j]
+	})
+}
+
 // XLSX extracts visible text from workbook sheets and shared strings.
 func XLSX(ctx context.Context, data []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
@@ -53,10 +73,15 @@ func XLSX(ctx context.Context, data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	shared := []string{}
+	var shared []string
 	if file, ok := parts["xl/sharedStrings.xml"]; ok {
-		if content, err := readPart(file, 4<<20); err == nil {
-			shared = parseSharedStrings(content)
+		content, err := readPart(file, 4<<20)
+		if err != nil {
+			return "", fmt.Errorf("reading XLSX shared strings: %w", err)
+		}
+		shared, err = parseSharedStrings(ctx, content)
+		if err != nil {
+			return "", err
 		}
 	}
 	sheetNames := []string{}
@@ -65,7 +90,7 @@ func XLSX(ctx context.Context, data []byte) (string, error) {
 			sheetNames = append(sheetNames, name)
 		}
 	}
-	sort.Strings(sheetNames)
+	sortNumberedParts(sheetNames, "xl/worksheets/sheet", ".xml")
 	var builder strings.Builder
 	for _, name := range sheetNames {
 		if err := ctx.Err(); err != nil {
@@ -73,7 +98,7 @@ func XLSX(ctx context.Context, data []byte) (string, error) {
 		}
 		content, err := readPart(parts[name], 4<<20)
 		if err != nil {
-			continue
+			return "", fmt.Errorf("reading XLSX sheet %s: %w", name, err)
 		}
 		remaining := MaxTextBytes - builder.Len()
 		text, err := extractSheetText(ctx, content, shared, remaining)
@@ -101,37 +126,52 @@ func XLSX(ctx context.Context, data []byte) (string, error) {
 	return result, nil
 }
 
-func parseSharedStrings(data []byte) []string {
-	type si struct {
-		T string `xml:"t"`
-		R []struct {
-			T string `xml:"t"`
-		} `xml:"r"`
-	}
-	type sst struct {
-		SI []si `xml:"si"`
-	}
-	var parsed sst
-	if err := xml.Unmarshal(data, &parsed); err != nil {
+func parseSharedStrings(ctx context.Context, data []byte) ([]string, error) {
+	const maxSharedBytes = 4 << 20
+	var out []string
+	var current strings.Builder
+	totalBytes := 0
+	inSI := false
+	inText := false
+	err := scanXML(ctx, data, func(token xml.Token, stack []xml.Name) error {
+		switch node := token.(type) {
+		case xml.StartElement:
+			if node.Name.Local == "si" && len(stack) == 2 {
+				inSI = true
+				current.Reset()
+			} else if inSI && node.Name.Local == "t" {
+				// Accept <si><t> and <si><r><t>, skipping phonetic <rPh><t>.
+				parent := stack[len(stack)-2].Local
+				if parent == "si" || parent == "r" {
+					inText = true
+				}
+			}
+		case xml.CharData:
+			if inSI && inText {
+				totalBytes += len(node)
+				if totalBytes > maxSharedBytes {
+					return fmt.Errorf("XLSX shared strings exceed budget")
+				}
+				current.Write(node)
+			}
+		case xml.EndElement:
+			if node.Name.Local == "t" {
+				inText = false
+			} else if node.Name.Local == "si" && inSI && len(stack) == 2 {
+				out = append(out, current.String())
+				current.Reset()
+				inSI = false
+			}
+		}
 		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("XLSX shared strings XML invalid: %w", err)
 	}
-	out := make([]string, 0, len(parsed.SI))
-	for _, item := range parsed.SI {
-		if item.T != "" {
-			out = append(out, item.T)
-			continue
-		}
-		var b strings.Builder
-		for _, r := range item.R {
-			b.WriteString(r.T)
-		}
-		out = append(out, b.String())
-	}
-	return out
+	return out, nil
 }
 
 func extractSheetText(ctx context.Context, data []byte, shared []string, budget int) (string, error) {
-	decoder := xml.NewDecoder(bytes.NewReader(data))
 	var out strings.Builder
 	var currentRow strings.Builder
 	var currentValue strings.Builder
@@ -158,17 +198,7 @@ func extractSheetText(ctx context.Context, data []byte, shared []string, budget 
 		currentRow.Reset()
 		return nil
 	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		token, err := decoder.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			break
-		}
+	err := scanXML(ctx, data, func(token xml.Token, stack []xml.Name) error {
 		switch node := token.(type) {
 		case xml.StartElement:
 			if node.Name.Local == "c" {
@@ -181,15 +211,15 @@ func extractSheetText(ctx context.Context, data []byte, shared []string, budget 
 				}
 				currentValue.Reset()
 			}
-			if node.Name.Local == "v" || node.Name.Local == "t" {
+			if inCell && (node.Name.Local == "v" || node.Name.Local == "t") {
 				inValue = true
 			}
 		case xml.CharData:
 			if inValue {
 				if cellType != "s" && currentValue.Len()+len(node) > budget {
-					return "", fmt.Errorf("XLSX extracted text exceeds 128 KiB")
+					return fmt.Errorf("XLSX extracted text exceeds 128 KiB")
 				}
-				currentValue.WriteString(string(node))
+				currentValue.Write(node)
 			}
 		case xml.EndElement:
 			if node.Name.Local == "v" || node.Name.Local == "t" {
@@ -207,7 +237,7 @@ func extractSheetText(ctx context.Context, data []byte, shared []string, budget 
 					extra++
 				}
 				if out.Len()+currentRow.Len()+extra > budget {
-					return "", fmt.Errorf("XLSX extracted text exceeds 128 KiB")
+					return fmt.Errorf("XLSX extracted text exceeds 128 KiB")
 				}
 				if currentRow.Len() > 0 {
 					currentRow.WriteString("\t")
@@ -217,10 +247,14 @@ func extractSheetText(ctx context.Context, data []byte, shared []string, budget 
 			}
 			if node.Name.Local == "row" {
 				if err := flushRow(); err != nil {
-					return "", err
+					return err
 				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("XLSX sheet XML invalid: %w", err)
 	}
 	if err := flushRow(); err != nil {
 		return "", err

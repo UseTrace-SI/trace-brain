@@ -1,7 +1,7 @@
 {
   "about": "Shared redaction vectors for trace-cli and trace-brain. cli is trace-cli's output, brain is trace-brain's where it differs (trace-brain's supplement only masks more). Marker digests are elided (redact.Canonical). secrets must not appear in either output; brain_secrets only trace-brain masks (candidates to add to trace-cli). Generated from trace-cli 29de8990c42b14d686a836ead1eaaebe6f6f98f8.",
   "trace_cli_commit": "29de8990c42b14d686a836ead1eaaebe6f6f98f8",
-  "trace_cli_redact_go_sha256": "a15270978a053ef9c8cd001b9a225279f852e98928a1b96d7985c08b7d7bf920",
+  "trace_cli_redact_go_sha256": "d76e4767a8cd0299a8f4d0dfdf72e2928c415d8308c254a1660eba0819881038",
   "vectors": [
     {
       "name": "Google API key/bare",

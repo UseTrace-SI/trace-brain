@@ -52,21 +52,11 @@ func watchCmd() *cobra.Command {
 				return err
 			}
 			pid := child.Process.Pid
-			defer child.Process.Release()
-			deadline := time.Now().Add(5 * time.Second)
-			for time.Now().Before(deadline) {
-				b, err := os.ReadFile(dbPath + ".watch.pid")
-				var identity watcherIdentity
-				if err == nil && json.Unmarshal(b, &identity) == nil && identity.PID == pid {
-					_, err = fmt.Fprintf(cmd.OutOrStdout(), "watcher started (pid %d)\n", pid)
-					return err
-				}
-				if !platform.Alive(child.Process) {
-					break
-				}
-				time.Sleep(20 * time.Millisecond)
+			if err := waitForWatcherReady(dbPath+".watch.pid", child, 5*time.Second); err != nil {
+				return fmt.Errorf("%w; inspect %s.watch.log", err, dbPath)
 			}
-			return fmt.Errorf("watcher did not become ready; inspect %s.watch.log", dbPath)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "watcher started (pid %d)\n", pid)
+			return err
 		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -149,16 +139,78 @@ func runWatcher(parent context.Context, path string, interval time.Duration, ext
 		}
 	}()
 	defer func() { cancel(); <-done; _ = os.Remove(path + ".watch.stop") }()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	failures := 0
 	for {
+		wait := interval
 		if err := extract(ctx); err != nil && ctx.Err() == nil {
-			return fmt.Errorf("watch extraction: %w", err)
+			failures++
+			fmt.Fprintf(os.Stderr, "trace-brain: watch extraction failed (retrying): %v\n", err)
+			shift := min(failures-1, 5)
+			backoff := min(time.Second<<shift, 30*time.Second)
+			if backoff < wait {
+				wait = backoff
+			}
+		} else {
+			failures = 0
 		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil
-		case <-ticker.C:
+		case <-timer.C:
+		}
+	}
+}
+
+// waitForWatcherReady waits for child to publish its PID identity file while
+// reaping the child via Wait() in a goroutine so an early crash is detected
+// immediately rather than hanging on a zombie process.
+func waitForWatcherReady(pidPath string, child *exec.Cmd, timeout time.Duration) error {
+	pid := child.Process.Pid
+	exited := make(chan error, 1)
+	go func() { exited <- child.Wait() }()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	checkPID := func() bool {
+		b, err := os.ReadFile(pidPath)
+		var identity watcherIdentity
+		return err == nil && json.Unmarshal(b, &identity) == nil && identity.PID == pid
+	}
+	for {
+		select {
+		case err := <-exited:
+			if err != nil {
+				return fmt.Errorf("watcher exited early: %w", err)
+			}
+			return fmt.Errorf("watcher exited early")
+		default:
+		}
+		if checkPID() {
+			select {
+			case err := <-exited:
+				if err != nil {
+					return fmt.Errorf("watcher exited early: %w", err)
+				}
+				return fmt.Errorf("watcher exited early")
+			default:
+				return nil
+			}
+		}
+		select {
+		case err := <-exited:
+			if err != nil {
+				return fmt.Errorf("watcher exited early: %w", err)
+			}
+			return fmt.Errorf("watcher exited early")
+		case <-deadline.C:
+			return fmt.Errorf("watcher did not become ready")
+		case <-poll.C:
 		}
 	}
 }

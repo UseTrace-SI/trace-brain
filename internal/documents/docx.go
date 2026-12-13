@@ -64,8 +64,8 @@ func readPart(file *zip.File, limit uint64) ([]byte, error) {
 // ignored elements so unsupported markup cannot bypass the parser budget.
 func scanXML(ctx context.Context, data []byte, visit func(xml.Token, []xml.Name) error) error {
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
-	if !utf8.Valid(data) {
-		return fmt.Errorf("DOCX XML must be UTF-8")
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return fmt.Errorf("DOCX XML must be valid UTF-8 without NUL bytes")
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	stack := []xml.Name{}
@@ -116,6 +116,9 @@ func scanXML(ctx context.Context, data []byte, visit func(xml.Token, []xml.Name)
 			}
 			declaration = true
 		case xml.CharData:
+			if bytes.IndexByte(node, 0) >= 0 {
+				return fmt.Errorf("DOCX XML must not contain NUL bytes")
+			}
 			if len(stack) == 0 && len(bytes.TrimSpace(node)) != 0 {
 				return fmt.Errorf("DOCX XML contains text outside its root")
 			}

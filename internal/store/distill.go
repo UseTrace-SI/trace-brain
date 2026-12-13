@@ -164,7 +164,10 @@ ORDER BY COALESCE((SELECT t.source_at FROM memory_source_times t WHERE t.memory_
 		}
 		memoryIDs, turnIDs = uniqueStrings(memoryIDs), uniqueStrings(turnIDs)
 		if len(memoryIDs) > maxDistillEvidence {
-			memoryIDs, turnIDs = memoryIDs[:maxDistillEvidence], turnIDs[:maxDistillEvidence]
+			memoryIDs = memoryIDs[:maxDistillEvidence]
+		}
+		if len(turnIDs) > maxDistillEvidence {
+			turnIDs = turnIDs[:maxDistillEvidence]
 		}
 		claim := lesson.Claim
 		summary := fmt.Sprintf("lesson from session %s: %s (\"%s\")", consolidationSnippet(session),
