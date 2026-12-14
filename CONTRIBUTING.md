@@ -14,7 +14,7 @@ build the project and the checks a change must pass.
 
 ## Build
 
-You need a Go toolchain. `go.mod` requires Go 1.26 and selects the Go 1.27.4
+You need a Go toolchain. `go.mod` requires Go 1.26 and selects the Go 1.27.5
 toolchain, which the `go` command downloads automatically when your installed
 version is older. trace-brain is pure Go, so no C compiler is needed.
 
@@ -32,7 +32,7 @@ trace-graph, clone the three repositories next to one another and run
 ## Checks
 
 CI (`.github/workflows/ci.yml`) runs the following on GitHub-hosted Linux and macOS
-runners with Go 1.27.4, for pushes, pull requests and manual runs. The workflow has
+runners with Go 1.27.5, for pushes, pull requests and manual runs. The workflow has
 read-only access to the repository. Run the same commands before you open a pull
 request.
 

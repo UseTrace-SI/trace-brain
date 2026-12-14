@@ -201,7 +201,7 @@ Consolidation:
   build for Windows.
 - trace-brain is pure Go. SQLite is the pure-Go `modernc.org/sqlite` driver, so no
   C compiler is needed and builds work with `CGO_ENABLED=0`.
-- `go.mod` declares the language version Go 1.26 and selects the Go 1.27.4
+- `go.mod` declares the language version Go 1.26 and selects the Go 1.27.5
   toolchain for builds, which the project chose for its patched certificate
   verifier. CI pins that compiler and runs `govulncheck`. Runtime dependencies are
   pinned in `go.mod` and `go.sum`.
