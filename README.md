@@ -83,7 +83,7 @@ trace-brain version
 
 ### From a clone
 
-You need a Go toolchain. `go.mod` requires Go 1.26 and selects the Go 1.27.4
+You need a Go toolchain. `go.mod` requires Go 1.26 and selects the Go 1.27.5
 toolchain, which the `go` command downloads automatically when your installed
 version is older.
 
