@@ -250,3 +250,63 @@ func FuzzURLCredentials(f *testing.F) {
 		}
 	})
 }
+
+func TestUnterminatedPEMTraceTokenAndLineTextSupplement(t *testing.T) {
+	r := Redactor{}
+	// 1. Unterminated PEM private key and PGP block (truncated before END footer).
+	unterminatedRSA := "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nMIIEowIBAAKCAQEA1234567890"
+	gotRSA := r.Text("prefix\n" + unterminatedRSA)
+	if strings.Contains(gotRSA, "MIIEowIBAAKCAQEA1234567890") || !strings.Contains(gotRSA, "⟨redacted:private-key:") {
+		t.Fatalf("unterminated RSA key leaked: %q", gotRSA)
+	}
+	if r.Text(gotRSA) != gotRSA {
+		t.Fatalf("unterminated RSA redaction not idempotent: %q", gotRSA)
+	}
+
+	// Unterminated private key followed by a certificate must stop before the certificate.
+	mixed := "-----BEGIN PRIVATE KEY-----\nSECRETKEYBODY\n-----BEGIN CERTIFICATE-----\nPUBLICCERT\n-----END CERTIFICATE-----"
+	gotMixed := r.Text(mixed)
+	if strings.Contains(gotMixed, "SECRETKEYBODY") || !strings.Contains(gotMixed, "PUBLICCERT") {
+		t.Fatalf("unterminated key before cert handled badly: %q", gotMixed)
+	}
+
+	unterminatedPGP := "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF0secretpgpbody"
+	gotPGP := r.Text(unterminatedPGP)
+	if strings.Contains(gotPGP, "secretpgpbody") || !strings.Contains(gotPGP, "⟨redacted:private-key:") {
+		t.Fatalf("unterminated PGP key leaked: %q", gotPGP)
+	}
+
+	// 2. trace-token (43 chars after trace_, including trailing hyphen).
+	tok := "trace_" + strings.Repeat("aB3_-", 8) + "xY-"
+	if len(tok) != len("trace_")+43 {
+		t.Fatalf("unexpected test token length: %d", len(tok))
+	}
+	for _, input := range []string{tok, "auth " + tok + " ok", `{"t":"` + tok + `"}`, "x_" + tok} {
+		got := r.Text(input)
+		if strings.Contains(got, tok) || !strings.Contains(got, "⟨redacted:trace-token:") {
+			t.Fatalf("trace-token not redacted in %q: %q", input, got)
+		}
+		if r.Text(got) != got {
+			t.Fatalf("trace-token redaction not idempotent: %q", got)
+		}
+	}
+	// Shorter trace_ identifiers must remain untouched.
+	if safe := "trace_review_word_rank"; r.Text(safe) != safe {
+		t.Fatalf("short trace_ identifier falsely redacted: %q", r.Text(safe))
+	}
+
+	// 3. LineText must route through withSupplement AND preserve exact newline count.
+	awsSecret := syntheticAWSSecret()
+	bearer := "bearer " + strings.Repeat("Ab3dE5fG7h", 3)
+	blob := "line1\n" + bearer + "\n" + awsSecret + "\n" + unterminatedRSA + "\n"
+	lineOut := r.LineText(blob)
+	if strings.Contains(lineOut, strings.Repeat("Ab3dE5fG7h", 3)) || strings.Contains(lineOut, awsSecret) || strings.Contains(lineOut, "MIIEowIBAAKCAQEA1234567890") {
+		t.Fatalf("LineText leaked supplement/unterminated secret: %q", lineOut)
+	}
+	if strings.Count(lineOut, "\n") != strings.Count(blob, "\n") {
+		t.Fatalf("LineText changed newline count: got %d, want %d", strings.Count(lineOut, "\n"), strings.Count(blob, "\n"))
+	}
+	if r.LineText(lineOut) != lineOut {
+		t.Fatalf("LineText not idempotent: %q", lineOut)
+	}
+}

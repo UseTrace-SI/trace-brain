@@ -91,6 +91,13 @@ func TestKeywordSurfacesShareOneRanking(t *testing.T) {
 
 func TestBriefHeaderDoesNotEchoSecretFragments(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "memory.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	secret := "sk-proj-" + strings.Repeat("Ab3dE5fG7hJ9kL1mN2pQ", 3)
 	var out bytes.Buffer
 	cmd := newRoot()

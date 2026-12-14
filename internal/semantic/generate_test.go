@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGenerateIsDeterministicSchemaBoundAndValidatesTheReply(t *testing.T) {
@@ -56,4 +57,43 @@ func TestGenerateIsDeterministicSchemaBoundAndValidatesTheReply(t *testing.T) {
 	if _, err := provider.Generate(context.Background(), "m:1", "extract", json.RawMessage(`{`)); err == nil {
 		t.Error("accepted an invalid schema")
 	}
+}
+
+func TestOllamaGenerateDefersToCallerContextDeadline(t *testing.T) {
+	provider, err := NewOllama("http://127.0.0.1:11434")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	if provider.client.Timeout != 0 {
+		t.Fatalf("expected Ollama client wall timeout to be lifted for caller ctx control, got %s", provider.client.Timeout)
+	}
+	tr, ok := provider.client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("expected *http.Transport, got %T", provider.client.Transport)
+	}
+	if tr.ResponseHeaderTimeout != 0 {
+		t.Fatalf("expected ResponseHeaderTimeout to be lifted for non-streaming Generate, got %s", tr.ResponseHeaderTimeout)
+	}
+	if tr.TLSHandshakeTimeout <= 0 || tr.IdleConnTimeout <= 0 {
+		t.Fatalf("expected sensible TLS/idle timeouts, got tls=%s idle=%s", tr.TLSHandshakeTimeout, tr.IdleConnTimeout)
+	}
+	// Verify caller context deadline governs Generate cancellation.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	slow := testOllama(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	// Use a blocking round-tripper that observes request context directly.
+	slow.client.Transport = blockingRoundTripper{}
+	if _, err := slow.Generate(ctx, "m:1", "extract", json.RawMessage(`{"type":"object"}`)); err == nil {
+		t.Fatal("expected Generate to fail when caller context deadline expires")
+	}
+}
+
+type blockingRoundTripper struct{}
+
+func (blockingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	<-req.Context().Done()
+	return nil, req.Context().Err()
 }

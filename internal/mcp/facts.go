@@ -28,7 +28,9 @@ type factQueryOutput struct {
 	EvidenceCheck string            `json:"evidence_check"`
 }
 
-func (s *Server) facts(ctx context.Context, _ *mcp.CallToolRequest, input factQueryInput) (*mcp.CallToolResult, factQueryOutput, error) {
+func (s *Server) facts(ctx context.Context, _ *mcp.CallToolRequest, input factQueryInput) (res *mcp.CallToolResult, out factQueryOutput, err error) {
+	ctx, finish := withToolDeadline(ctx, "brain_facts")
+	defer func() { err = finish(err) }()
 	if input.Limit == 0 {
 		input.Limit = 20
 	}
@@ -46,8 +48,6 @@ func (s *Server) facts(ctx context.Context, _ *mcp.CallToolRequest, input factQu
 	if input.KnownAt != nil {
 		known = *input.KnownAt
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 	result, err := store.QueryFacts(ctx, s.DB, store.FactQuery{Scope: input.Scope, Subject: input.Subject, Predicate: input.Predicate, Object: input.Object, At: at, KnownAt: known, Limit: input.Limit, IncludeStale: input.IncludeStale, EvidenceMode: input.EvidenceMode})
 	for i := range result.Facts {
 		f := &result.Facts[i]
@@ -68,7 +68,9 @@ type factEvidenceOutput struct {
 	ContentTruncated bool               `json:"content_truncated"`
 }
 
-func (s *Server) factEvidence(ctx context.Context, _ *mcp.CallToolRequest, input factEvidenceInput) (*mcp.CallToolResult, factEvidenceOutput, error) {
+func (s *Server) factEvidence(ctx context.Context, _ *mcp.CallToolRequest, input factEvidenceInput) (res *mcp.CallToolResult, out factEvidenceOutput, err error) {
+	ctx, finish := withToolDeadline(ctx, "brain_fact_evidence")
+	defer func() { err = finish(err) }()
 	if input.Scope == "" {
 		input.Scope = "project"
 	}
@@ -76,8 +78,6 @@ func (s *Server) factEvidence(ctx context.Context, _ *mcp.CallToolRequest, input
 	if input.KnownAt != nil {
 		known = *input.KnownAt
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 	evidence, err := store.GetFactEvidence(ctx, s.DB, input.ID, input.Scope, known)
 	if err != nil {
 		return nil, factEvidenceOutput{}, err
@@ -106,7 +106,9 @@ const maxFactHistoryBytes = 64 << 10
 
 // factHistory returns every claim about one subject known at known_at,
 // including values later superseded, with their effective validity.
-func (s *Server) factHistory(ctx context.Context, _ *mcp.CallToolRequest, input factHistoryInput) (*mcp.CallToolResult, factHistoryOutput, error) {
+func (s *Server) factHistory(ctx context.Context, _ *mcp.CallToolRequest, input factHistoryInput) (res *mcp.CallToolResult, out factHistoryOutput, err error) {
+	ctx, finish := withToolDeadline(ctx, "brain_fact_history")
+	defer func() { err = finish(err) }()
 	if input.Limit == 0 {
 		input.Limit = 20
 	}
@@ -120,8 +122,6 @@ func (s *Server) factHistory(ctx context.Context, _ *mcp.CallToolRequest, input 
 	if input.KnownAt != nil {
 		known = *input.KnownAt
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 	result, err := store.FactTimeline(ctx, s.DB, store.TimelineQuery{Scope: input.Scope, Subject: input.Subject, Predicate: input.Predicate, KnownAt: known, Limit: input.Limit})
 	if err != nil {
 		return nil, factHistoryOutput{}, err
@@ -130,7 +130,7 @@ func (s *Server) factHistory(ctx context.Context, _ *mcp.CallToolRequest, input 
 		f := &result.Facts[i]
 		f.Subject, f.Object, f.Quote = redactText(f.Subject), redactText(f.Object), redactText(f.Quote)
 	}
-	out := factHistoryOutput{Result: result, KnownAt: known, Scope: input.Scope, EvidenceCheck: "current_memory_hash_or_quote"}
+	out = factHistoryOutput{Result: result, KnownAt: known, Scope: input.Scope, EvidenceCheck: "current_memory_hash_or_quote"}
 	for {
 		encoded, err := json.Marshal(out)
 		if err != nil {

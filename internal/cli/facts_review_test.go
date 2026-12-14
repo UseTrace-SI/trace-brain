@@ -243,3 +243,40 @@ func TestReviewFactsSeparateValidityFromRecordedCutoff(t *testing.T) {
 		})
 	}
 }
+
+func TestRegressionReviewFactsRedactSubjectAndObjectOnRead(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "memory.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Remember(ctx, db, "ev1", "project", "storage note", "manual", 100); err != nil {
+		t.Fatal(err)
+	}
+	fact, err := store.AssertFact(ctx, db, store.Fact{
+		Scope: "project", Subject: "storage", Predicate: "uses", Object: "sqlite",
+		EvidenceID: "ev1", ValidFrom: 1000,
+	}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "ghp_abcdefghijklmnopqrstuvwxyz123456"
+	// Emulate a legacy row with unredacted secrets in both subject and object.
+	if _, err := db.Exec("UPDATE facts SET subject=?, object=? WHERE id=?",
+		"storage "+secret, "sqlite "+secret, fact.ID); err != nil {
+		t.Fatal(err)
+	}
+	data := runBrain(t, path, "facts", "review", "--query", "storage", "--as-of", time.UnixMilli(2000).UTC().Format(time.RFC3339Nano))
+	if strings.Contains(string(data), secret) {
+		t.Fatalf("facts review leaked unredacted subject/object secret: %s", data)
+	}
+	var report reviewFactsReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Claims) != 1 || !strings.Contains(report.Claims[0].Subject, "redacted:") || !strings.Contains(report.Claims[0].Object, "redacted:") {
+		t.Fatalf("expected redacted subject and object in review claim: %+v", report.Claims)
+	}
+}

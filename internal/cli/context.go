@@ -193,7 +193,7 @@ func contextCmd(factory modelFactory) *cobra.Command {
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
 		}
 		if semantic && strings.TrimSpace(query) != "" {
-			q := `SELECT m.id,m.scope,substr(m.content,1,2048),COALESCE(m.source,''),COALESCE(m.session_id,''),COALESCE(m.turn_id,''),m.created_at,e.vector
+			q := `SELECT m.id,m.scope,COALESCE(m.source,''),COALESCE(m.session_id,''),COALESCE(m.turn_id,''),m.created_at,e.vector
 				FROM memories m LEFT JOIN embeddings e ON e.memory_id=m.id WHERE 1=1`
 			var args []any
 			if source != "" {
@@ -213,7 +213,7 @@ func contextCmd(factory modelFactory) *cobra.Command {
 			for rows.Next() {
 				var item memoryItem
 				var vec []byte
-				if err := rows.Scan(&item.ID, &item.Scope, &item.Content, &item.Source, &item.SessionID, &item.TurnID, &item.CreatedAt, &vec); err != nil {
+				if err := rows.Scan(&item.ID, &item.Scope, &item.Source, &item.SessionID, &item.TurnID, &item.CreatedAt, &vec); err != nil {
 					rows.Close()
 					return err
 				}
@@ -242,12 +242,22 @@ func contextCmd(factory modelFactory) *cobra.Command {
 				return err
 			}
 			// Sorted by score desc, then created_at desc, then ID asc.
+			// Read bounded full content only for the winners and redact BEFORE
+			// truncating to 2,048 runes so secrets straddling the boundary are never split.
 			if limit > len(candidates) {
 				limit = len(candidates)
 			}
 			for i := 0; i < limit; i++ {
 				item := candidates[i].item
-				item.Scope, item.Content = readRedacted(item.Scope, item.Content)
+				var fullContent string
+				if err := db.QueryRowContext(cmd.Context(), "SELECT substr(content, 1, 65537) FROM memories WHERE id=?", item.ID).Scan(&fullContent); err != nil {
+					if err == sql.ErrNoRows {
+						continue
+					}
+					return err
+				}
+				item.Scope, fullContent = readRedacted(item.Scope, fullContent)
+				item.Content, item.ContentTruncated = truncateRedactedRunes(fullContent, 2048)
 				out.Memories = append(out.Memories, item)
 			}
 		} else {

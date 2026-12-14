@@ -64,9 +64,18 @@ func Open(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+// Close detaches any registered webhooks and closes db.
+func Close(db *sql.DB) error {
+	if db == nil {
+		return nil
+	}
+	DetachWebhooks(db)
+	return db.Close()
+}
+
 // SchemaVersion is the PRAGMA user_version written by this binary. Databases
 // created before schema versioning report 0 and are upgraded in place.
-const SchemaVersion = 9
+const SchemaVersion = 10
 
 // migration upgrades a database from version-1 to version inside the single
 // IMMEDIATE transaction opened by migrate. Steps must be safe to apply to any
@@ -88,6 +97,7 @@ var migrations = []migration{
 	{7, "webhooks and patterns", migrateWebhooksPatterns},
 	{8, "redact-v4 re-redaction and fingerprints", migrateRedactV4},
 	{9, "reversible consolidation review queue", migrateConsolidation},
+	{10, "memories source and session index", migrateMemoriesSourceSessionIndex},
 }
 
 // ErrNewerSchema reports a database written by a newer release.
@@ -190,6 +200,7 @@ CREATE TABLE IF NOT EXISTS memory_imports (
  fingerprint TEXT NOT NULL, memory_id TEXT NOT NULL,
  PRIMARY KEY(source_db,source,entity_kind,entity_id));
 CREATE INDEX IF NOT EXISTS memories_scope ON memories(scope, created_at DESC);
+CREATE INDEX IF NOT EXISTS memories_source_session ON memories(source, session_id);
 CREATE INDEX IF NOT EXISTS memory_imports_memory ON memory_imports(memory_id,source_db);
 CREATE TABLE IF NOT EXISTS embeddings (memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
   dim INTEGER NOT NULL, vector BLOB NOT NULL);
@@ -417,6 +428,11 @@ func migrateConsolidation(tx *sql.Tx) error {
   undo TEXT
 );
 CREATE INDEX IF NOT EXISTS consolidation_state ON consolidation(state, kind, created_at);`)
+	return err
+}
+
+func migrateMemoriesSourceSessionIndex(tx *sql.Tx) error {
+	_, err := tx.Exec(`CREATE INDEX IF NOT EXISTS memories_source_session ON memories(source, session_id)`)
 	return err
 }
 

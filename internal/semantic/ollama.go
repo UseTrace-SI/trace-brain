@@ -37,7 +37,7 @@ func NewOllama(endpoint string) (*Ollama, error) {
 	if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return nil, fmt.Errorf("model endpoint must use localhost or a loopback IP")
 	}
-	transport := &http.Transport{Proxy: nil, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
+	transport := &http.Transport{Proxy: nil, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: 5 * time.Second, ExpectContinueTimeout: 5 * time.Second}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -63,7 +63,7 @@ func NewOllama(endpoint string) (*Ollama, error) {
 		}
 		return nil, last
 	}
-	return &Ollama{origin: u.Scheme + "://" + u.Host, client: &http.Client{Transport: transport, Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("model redirects are not allowed") }}}, nil
+	return &Ollama{origin: u.Scheme + "://" + u.Host, client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("model redirects are not allowed") }}}, nil
 }
 
 func (o *Ollama) Origin() string { return o.origin }
@@ -103,6 +103,11 @@ func (o *Ollama) Digest(ctx context.Context, model string) (string, error) {
 	if err := ValidateModel(model); err != nil {
 		return "", err
 	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+	}
 	var out struct {
 		Models []struct {
 			Name   string `json:"name"`
@@ -131,6 +136,11 @@ func (o *Ollama) Digest(ctx context.Context, model string) (string, error) {
 func (o *Ollama) Embed(ctx context.Context, model string, texts []string) ([][]float32, error) {
 	if err := ValidateModel(model); err != nil {
 		return nil, err
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
 	}
 	if len(texts) == 0 || len(texts) > 16 {
 		return nil, fmt.Errorf("embedding batches must contain 1–16 texts")

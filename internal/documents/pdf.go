@@ -1,11 +1,13 @@
 package documents
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
+	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -13,8 +15,9 @@ const (
 	PDFVersion  = "trace-pdf-pdftotext-v1"
 )
 
-// PDF shells out to pdftotext when it is available. It returns an error
-// (rather than text) when the tool is missing so callers can skip the file.
+// PDF shells out to pdftotext when it is available, piping the PDF bytes over
+// stdin so no temporary file is written to disk. It returns an error when the
+// tool is missing or the extracted text is not valid UTF-8 without NUL bytes.
 func PDF(ctx context.Context, data []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -26,20 +29,10 @@ func PDF(ctx context.Context, data []byte) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("pdftotext is unavailable")
 	}
-	tmp, err := os.CreateTemp("", "trace-brain-*.pdf")
-	if err != nil {
-		return "", fmt.Errorf("creating temporary PDF failed")
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return "", fmt.Errorf("writing temporary PDF failed")
-	}
-	if err := tmp.Close(); err != nil {
-		return "", fmt.Errorf("closing temporary PDF failed")
-	}
-	cmd := exec.CommandContext(ctx, tool, "-layout", tmpName, "-")
+	cmd := exec.CommandContext(ctx, tool, "-layout", "-enc", "UTF-8", "-", "-")
+	cmd.WaitDelay = time.Second
+	cmd.Stdin = bytes.NewReader(data)
+	cmd.Stderr = io.Discard
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", fmt.Errorf("pdftotext pipe failed: %w", err)
@@ -62,6 +55,9 @@ func PDF(ctx context.Context, data []byte) (string, error) {
 	}
 	if waitErr != nil {
 		return "", fmt.Errorf("pdftotext failed: %w", waitErr)
+	}
+	if !utf8.Valid(output) || bytes.IndexByte(output, 0) >= 0 {
+		return "", fmt.Errorf("PDF extracted text must be valid UTF-8 without NUL bytes")
 	}
 	return string(output), nil
 }

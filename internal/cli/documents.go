@@ -148,7 +148,7 @@ func ignoredDocuments(ctx context.Context, root string, paths []string) (map[str
 		return ignored, nil
 	}
 	probe := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--is-inside-work-tree")
-	probe.Env = append(os.Environ(), "LC_ALL=C")
+	probe.Env = gitEnv()
 	var diagnostics bytes.Buffer
 	probe.Stderr = &diagnostics
 	probe.Stdout = io.Discard
@@ -167,7 +167,7 @@ func ignoredDocuments(ctx context.Context, root string, paths []string) (map[str
 	}
 	input := strings.Join(paths, "\x00") + "\x00"
 	command := exec.CommandContext(ctx, "git", "-C", root, "check-ignore", "--no-index", "-z", "--stdin")
-	command.Env = append(os.Environ(), "LC_ALL=C")
+	command.Env = gitEnv()
 	command.Stdin = strings.NewReader(input)
 	command.Stderr = io.Discard
 	output, err := command.Output()
@@ -267,6 +267,7 @@ func collectDocuments(ctx context.Context, path string) ([]store.DocumentInput, 
 	}
 	collected := []store.DocumentInput{}
 	totalInput, totalText := 0, 0
+	hasPDF := documents.HasPDFTool()
 	for _, path := range paths {
 		if ignored[path] {
 			excluded++
@@ -275,27 +276,26 @@ func collectDocuments(ctx context.Context, path string) ([]store.DocumentInput, 
 		if err := ctx.Err(); err != nil {
 			return nil, excluded, err
 		}
+		ext := strings.ToLower(filepath.Ext(path))
+		isDOCX := ext == ".docx"
+		isPDF := ext == ".pdf"
+		isXLSX := ext == ".xlsx"
+		isPPTX := ext == ".pptx"
+		if isPDF && !hasPDF {
+			excluded++
+			continue
+		}
 		file, err := openDocument(root, path)
 		if err != nil {
 			return nil, excluded, err
 		}
 		before, statErr := file.Stat()
-		ext := strings.ToLower(filepath.Ext(path))
 		limit := 128 * 1024
-		isDOCX := ext == ".docx"
-		isPDF := ext == ".pdf"
-		isXLSX := ext == ".xlsx"
-		isPPTX := ext == ".pptx"
 		if isDOCX {
 			limit = documents.MaxDOCXBytes
 		}
 		if isPDF {
 			limit = documents.MaxPDFBytes
-			if _, err := exec.LookPath("pdftotext"); err != nil {
-				excluded++
-				file.Close()
-				continue
-			}
 		}
 		if isXLSX {
 			limit = documents.MaxXLSXBytes
@@ -381,7 +381,7 @@ func documentsCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		result, err := store.SyncDocuments(ctx, db, canonical, scope, documents, prune, time.Now().UnixMilli())
 		if err != nil {
 			return err
@@ -425,7 +425,7 @@ func documentsCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 		defer cancel()
 		result, err := store.SyncDocuments(ctx, db, canonical, "documents", nil, true, time.Now().UnixMilli())
@@ -466,7 +466,7 @@ func documentsCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		result, err := store.SyncDocuments(ctx, db, canonical, ingestScope, documents, ingestPrune, time.Now().UnixMilli())
 		if err != nil {
 			return err

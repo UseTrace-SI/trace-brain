@@ -10,11 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/UseTrace-SI/trace-brain/internal/workspace"
 	"github.com/spf13/cobra"
 )
+
+const maxWorkspaceMembers = 16
 
 type workspaceMemory struct {
 	Database string `json:"database"`
@@ -24,6 +27,10 @@ type workspaceMemory struct {
 type workspaceSource struct {
 	Database string `json:"database"`
 	Status   string `json:"status"`
+}
+
+func memberBrainDB(member string) string {
+	return databaseFor(member)
 }
 
 func workspaceCmd() *cobra.Command {
@@ -72,6 +79,13 @@ func workspaceCmd() *cobra.Command {
 		if err != nil {
 			return workspaceManifest{}, "", err
 		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return workspaceManifest{}, path, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			return workspaceManifest{}, path, fmt.Errorf("workspace manifest must be a regular file of at most 1 MiB")
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return workspaceManifest{}, path, err
@@ -93,11 +107,34 @@ func workspaceCmd() *cobra.Command {
 		if m.Members == nil {
 			m.Members = []string{}
 		}
+		if len(m.Members) > maxWorkspaceMembers {
+			return "", fmt.Errorf("workspace exceeds %d member limit", maxWorkspaceMembers)
+		}
 		data, err := json.MarshalIndent(m, "", "  ")
 		if err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(path, data, 0600); err != nil {
+		tmp, err := os.CreateTemp(filepath.Dir(path), ".workspace-*.json")
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(tmp.Name())
+		if err := tmp.Chmod(0o600); err != nil {
+			tmp.Close()
+			return "", err
+		}
+		if _, err := tmp.Write(append(data, '\n')); err != nil {
+			tmp.Close()
+			return "", err
+		}
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			return "", err
+		}
+		if err := tmp.Close(); err != nil {
+			return "", err
+		}
+		if err := platform.Rename(tmp.Name(), path); err != nil {
 			return "", err
 		}
 		return path, nil
@@ -125,14 +162,23 @@ func workspaceCmd() *cobra.Command {
 		}
 		m, _, err := loadManifest(name)
 		if err != nil {
+			if !os.IsNotExist(err) {
+				return err
+			}
 			// auto-create
 			m = workspaceManifest{Name: name, Members: []string{}, CreatedAt: time.Now().UnixMilli()}
 		}
 		for _, existing := range m.Members {
 			if existing == member {
-				path, _ := saveManifest(m)
+				path, err := saveManifest(m)
+				if err != nil {
+					return err
+				}
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"name": name, "member": member, "added": false, "manifest": path})
 			}
+		}
+		if len(m.Members) >= maxWorkspaceMembers {
+			return fmt.Errorf("workspace exceeds %d member limit", maxWorkspaceMembers)
 		}
 		m.Members = append(m.Members, member)
 		path, err := saveManifest(m)
@@ -143,18 +189,6 @@ func workspaceCmd() *cobra.Command {
 	}}
 	root.AddCommand(add)
 
-	memberBrainDB := func(member string) string {
-		candidates := []string{
-			filepath.Join(member, ".trace", "brain", "memory.db"),
-			filepath.Join(member, ".trace-brain", "memory.db"),
-		}
-		for _, c := range candidates {
-			if _, err := os.Stat(c); err == nil {
-				return c
-			}
-		}
-		return filepath.Join(member, ".trace", "brain", "memory.db")
-	}
 	memberTraceDB := func(member string) string {
 		candidates := []string{
 			filepath.Join(member, ".trace", "trace.db"),
@@ -173,32 +207,33 @@ func workspaceCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if len(m.Members) > maxWorkspaceMembers {
+			return fmt.Errorf("workspace exceeds %d member limit", maxWorkspaceMembers)
+		}
 		results := []map[string]any{}
 		for _, member := range m.Members {
 			started := time.Now()
-			oldDB := dbPath
-			dbPath = memberBrainDB(member)
+			targetDB := memberBrainDB(member)
 			traceDB := memberTraceDB(member)
 			status := "ready"
 			var refreshErr error
 			if _, err := os.Stat(traceDB); err == nil {
-				if err := importTrace(cmd.Context(), io.Discard, traceDB, "", false); err != nil {
+				if err := importTraceTo(cmd.Context(), io.Discard, targetDB, traceDB, "", false); err != nil {
 					status = "import_failed"
 					refreshErr = err
 				} else {
-					_ = extractAfterImport(cmd.Context(), started)
+					_ = extractAfterImportAt(cmd.Context(), targetDB, started)
 				}
 			} else {
-				db, err := openDB()
+				db, err := openDBAt(targetDB)
 				if err != nil {
 					status = "unavailable"
 					refreshErr = err
 				} else {
-					db.Close()
+					closeDB(db)
 				}
 			}
-			dbPath = oldDB
-			entry := map[string]any{"member": member, "database": memberBrainDB(member), "status": status}
+			entry := map[string]any{"member": member, "database": targetDB, "status": status}
 			if refreshErr != nil {
 				entry["error"] = refreshErr.Error()
 			}
@@ -208,72 +243,49 @@ func workspaceCmd() *cobra.Command {
 	}}
 	root.AddCommand(refresh)
 
-	// inspect subcommands
+	// inspect subcommands delegate federated memory search to internal/workspace.Search.
 	runMemberSearch := func(parentCtx context.Context, name, query string) (map[string]any, error) {
 		m, _, err := loadManifest(name)
 		if err != nil {
 			return nil, err
 		}
-		if len(m.Members) > 16 {
-			return nil, fmt.Errorf("workspace exceeds 16 member limit")
+		if len(m.Members) > maxWorkspaceMembers {
+			return nil, fmt.Errorf("workspace exceeds %d member limit", maxWorkspaceMembers)
 		}
 		if _, err := store.QueryTerms(query); err != nil {
 			return nil, err
 		}
+		red := redact.Redactor{}
+		if len(m.Members) == 0 {
+			return map[string]any{
+				"workspace": m.Name,
+				"query":     red.Text(query),
+				"partial":   false,
+				"sources":   []workspace.SourceStatus{},
+				"memories":  []workspace.Memory{},
+			}, nil
+		}
+		memberDBs := make([]string, 0, len(m.Members))
+		for _, member := range m.Members {
+			memberDBs = append(memberDBs, memberBrainDB(member))
+		}
+		sources, err := workspace.LocalSources(memberDBs)
+		if err != nil {
+			return nil, err
+		}
 		ctx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
 		defer cancel()
-		red := redact.Redactor{}
-		items := []workspaceMemory{}
-		sources := []workspaceSource{}
-		seen := map[string]bool{}
-		for _, member := range m.Members {
-			dbPathMember := memberBrainDB(member)
-			if seen[dbPathMember] {
-				continue
-			}
-			seen[dbPathMember] = true
-			source := workspaceSource{Database: dbPathMember, Status: "ready"}
-			db, err := openReadOnlyMemory(dbPathMember)
-			if err != nil {
-				source.Status = "unavailable"
-				sources = append(sources, source)
-				continue
-			}
-			results, err := store.Search(ctx, db, store.SearchOpts{Query: query, Limit: 20})
-			db.Close()
-			if err != nil {
-				source.Status = "unavailable"
-			} else {
-				for _, r := range results {
-					if len(items) >= 20 {
-						break
-					}
-					item := memoryItem{
-						ID:        red.Text(r.ID),
-						Scope:     red.Text(r.Scope),
-						Content:   red.Text(r.Content),
-						Source:    red.Text(r.Source),
-						SessionID: red.Text(r.SessionID),
-						TurnID:    red.Text(r.TurnID),
-						CreatedAt: r.CreatedAt,
-					}
-					items = append(items, workspaceMemory{Database: dbPathMember, Rank: len(items) + 1, memoryItem: item})
-				}
-			}
-			sources = append(sources, source)
-		}
-		partial := false
-		for _, s := range sources {
-			if s.Status != "ready" {
-				partial = true
-			}
+		res, err := workspace.Search(ctx, sources, query, "", 20)
+		if err != nil {
+			return nil, err
 		}
 		return map[string]any{
 			"workspace": m.Name,
 			"query":     red.Text(query),
-			"partial":   partial,
-			"sources":   sources,
-			"memories":  items,
+			"ranking":   res.Ranking,
+			"partial":   res.Partial,
+			"sources":   res.Sources,
+			"memories":  res.Memories,
 		}, nil
 	}
 
@@ -296,8 +308,8 @@ func workspaceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(m.Members) > 16 {
-				return fmt.Errorf("workspace exceeds 16 member limit")
+			if len(m.Members) > maxWorkspaceMembers {
+				return fmt.Errorf("workspace exceeds %d member limit", maxWorkspaceMembers)
 			}
 			report, err := runMemberSearch(cmd.Context(), name, query)
 			if err != nil {

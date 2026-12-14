@@ -37,7 +37,7 @@ func mcpCmd(factory modelFactory) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		brainmcp.Version = buildVersion()
 		server := brainmcp.NewServer(db)
 		if model != "" {

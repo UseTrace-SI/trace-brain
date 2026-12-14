@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/UseTrace-SI/trace-brain/internal/store"
@@ -78,11 +77,14 @@ func factsCmd() *cobra.Command {
 		if evidence == "" {
 			return fmt.Errorf("--evidence requires a local memory ID")
 		}
+		if err := requireExistingDB(); err != nil {
+			return err
+		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 		defer cancel()
 		fact, err := store.AssertFact(ctx, db, store.Fact{Scope: scope, Subject: args[0], Predicate: args[1], Object: args[2], ValidFrom: start, ValidTo: end, EvidenceID: evidence, Exclusive: exclusive}, now)
@@ -96,14 +98,14 @@ func factsCmd() *cobra.Command {
 	assert.Flags().StringVar(&until, "until", "", "exclusive end of validity (empty is open-ended)")
 	assert.Flags().BoolVar(&exclusive, "exclusive", false, "reject overlapping different values for this scoped subject/predicate")
 	retract := &cobra.Command{Use: "retract ID", Args: cobra.ExactArgs(1), Short: "Retract a claim while preserving earlier recorded-time queries", RunE: func(cmd *cobra.Command, args []string) error {
-		if _, err := os.Stat(dbPath); err != nil {
-			return fmt.Errorf("memory index is unavailable")
+		if err := requireExistingDB(); err != nil {
+			return err
 		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 		defer cancel()
 		if err := store.RetractFact(ctx, db, args[0], time.Now().UnixMilli()); err != nil {
@@ -194,11 +196,14 @@ func factsCmd() *cobra.Command {
 	}}
 	inspect.Flags().StringVar(&evidenceKnownAt, "known-at", "", "read captured evidence available at this recorded time (RFC3339)")
 	forget := &cobra.Command{Use: "forget ID", Args: cobra.ExactArgs(1), Short: "Delete this local claim and captured evidence; keep its source memory", RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireExistingDB(); err != nil {
+			return err
+		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 		defer cancel()
 		if err := store.ForgetFact(ctx, db, args[0], scope); err != nil {

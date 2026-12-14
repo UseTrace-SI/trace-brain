@@ -33,11 +33,15 @@ type factsSummary struct {
 // extractAfterImport runs the bounded rules pass. Its failure never fails the
 // memory import that preceded it; callers report it instead.
 func extractAfterImport(ctx context.Context, started time.Time) factsSummary {
-	db, err := openDB()
+	return extractAfterImportAt(ctx, dbPath, started)
+}
+
+func extractAfterImportAt(ctx context.Context, targetDB string, started time.Time) factsSummary {
+	db, err := openDBAt(targetDB)
 	if err != nil {
 		return factsSummary{Error: "fact extraction unavailable: " + err.Error()}
 	}
-	defer db.Close()
+	defer closeDB(db)
 	options := automaticExtraction
 	options.Budget = min(options.Budget, importDeadline-time.Since(started))
 	if options.Budget <= 0 {
@@ -217,7 +221,7 @@ func factsExtractCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer db.Close()
+			defer closeDB(db)
 			// The budget ends the pass before the deadline, so committed
 			// batches are reported rather than lost to a cancelled context.
 			ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
@@ -308,7 +312,7 @@ func learnedExtraction(parent context.Context, model, endpoint string, limit int
 	if err != nil {
 		return report, err
 	}
-	defer db.Close()
+	defer closeDB(db)
 	report.Facts = store.ExtractionReport{Extractor: store.ExtractorOllama, Version: id.Version}
 	memories, err := store.PendingExtraction(ctx, db, id, limit, 0)
 	if err != nil {

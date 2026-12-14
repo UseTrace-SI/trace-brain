@@ -2,13 +2,16 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -201,5 +204,76 @@ func TestLegacyWebhookRowsAreInertAndMovable(t *testing.T) {
 	}
 	if hooks, err := ListWebhooks(key); err != nil || len(hooks) != 1 || hooks[0].Secret != "old-secret" {
 		t.Fatalf("registry %v %v", hooks, err)
+	}
+}
+
+func TestWebhookSSRFHardeningCloseDetachAndConcurrentLocking(t *testing.T) {
+	webhookRegistry(t)
+	for _, rawIP := range []string{
+		"0.0.0.1", "0.255.255.255",
+		"198.18.0.1", "198.19.255.254",
+		"240.0.0.1", "255.255.255.255",
+		"64:ff9b::127.0.0.1", "64:ff9b::169.254.169.254",
+		"::ffff:0.1.2.3", "::ffff:198.18.0.5",
+	} {
+		ip := net.ParseIP(rawIP)
+		if ip == nil {
+			t.Fatalf("failed to parse test IP %q", rawIP)
+		}
+		if !isBlockedWebhookIP(ip, true) {
+			t.Fatalf("expected SSRF IP %s to be blocked even with allowLoopback=true", rawIP)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "memory.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := WebhookDatabaseKey(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, blockedURL := range []string{
+		"https://0.1.2.3/hook",
+		"https://198.18.0.1/hook",
+		"https://240.0.0.1/hook",
+		"https://[64:ff9b::127.0.0.1]/hook",
+	} {
+		if _, err := AddWebhook(key, blockedURL, "sec", 1); err == nil {
+			t.Fatalf("expected blocked SSRF webhook URL %s to be rejected", blockedURL)
+		}
+	}
+	// Concurrent AddWebhook calls must serialize cleanly without losing entries.
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			_, err := AddWebhook(key, fmt.Sprintf("https://hooks-%d.example.invalid/ev", idx), "sec", int64(idx+1))
+			if err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent AddWebhook failed: %v", err)
+	}
+	hooks, err := ListWebhooks(key)
+	if err != nil || len(hooks) != 8 {
+		t.Fatalf("expected 8 concurrent webhooks persisted, got %d (%v)", len(hooks), err)
+	}
+	// Close must detach attached webhooks.
+	AttachWebhooks(db, hooks)
+	if len(attachedWebhooks(db)) != 8 {
+		t.Fatalf("expected 8 attached webhooks before Close")
+	}
+	if err := Close(db); err != nil {
+		t.Fatal(err)
+	}
+	if len(attachedWebhooks(db)) != 0 {
+		t.Fatalf("Close did not detach webhooks for closed DB")
 	}
 }

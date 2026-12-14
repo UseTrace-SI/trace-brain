@@ -26,13 +26,20 @@ Changes after the 0.0.1 source (`669132a`, pinned in the platform's
 
 ### Changed
 
-- **Memory store.** The schema version is 9 (0.0.1 writes version 8). Databases
-  migrate in place; a 0.0.1 build refuses a database written by this version.
+- **Memory store.** The schema version is 10 (0.0.1 writes version 8; adds
+  `memories_source_session` index). Databases migrate in place; a 0.0.1 build
+  refuses a database written by this version.
+- **Redaction & evidence.** `<private>` spans are preserved without HTML
+  escaping and redacted before truncation across `extract`, `dash`, `--semantic`,
+  consolidation payloads, and review facts; redaction parity includes
+  `trace-token` and unterminated PEM blocks.
+- **Webhooks.** `webhook add` supports `--secret-env VAR` and `--secret-stdin`
+  in addition to `--secret`, with locked atomic config writes and stricter SSRF
+  IP filtering.
 
-## [0.0.1] - Unreleased
+## [0.0.1] - 2026-12-09
 
-This version has not been released yet. The entries below describe what it will
-contain.
+First public release in the coordinated 0.0.1 bundle (source `669132a`).
 
 ### Added
 

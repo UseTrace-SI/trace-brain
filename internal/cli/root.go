@@ -26,6 +26,33 @@ func readRedacted(scope, content string) (string, string) {
 	return r.Text(scope), r.Text(content)
 }
 
+// truncateRedactedRunes caps already-redacted text at maxRunes without cutting
+// inside a redaction marker, reporting whether truncation occurred.
+func truncateRedactedRunes(text string, maxRunes int) (string, bool) {
+	if maxRunes <= 0 {
+		return "", text != ""
+	}
+	count := 0
+	cut := len(text)
+	truncated := false
+	for i := range text {
+		if count == maxRunes {
+			cut = i
+			truncated = true
+			break
+		}
+		count++
+	}
+	if !truncated {
+		return text, false
+	}
+	window := max(0, cut-64)
+	if open := strings.LastIndex(text[window:cut], "⟨redacted:"); open >= 0 && !strings.Contains(text[window+open:cut], "⟩") {
+		cut = window + open
+	}
+	return text[:cut], true
+}
+
 func parseRecencyWeight(s string) (float64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -139,18 +166,35 @@ func Execute() error {
 }
 
 func openDB() (*sql.DB, error) {
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0700); err != nil {
+	return openDBAt(dbPath)
+}
+
+func openDBAt(targetPath string) (*sql.DB, error) {
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0700); err != nil {
 		return nil, err
 	}
-	db, err := store.Open(dbPath)
+	db, err := store.Open(targetPath)
 	if err != nil {
 		return nil, err
 	}
 	// Best effort: a repository without Git, or a read-only exclude file,
 	// leaves the database usable; doctor reports a missing exclusion.
-	_ = excludeStandaloneDatabase(context.Background())
-	attachWebhooks(db)
+	if targetPath == dbPath {
+		_ = excludeStandaloneDatabase(context.Background())
+	}
+	attachWebhooksAt(db, targetPath)
 	return db, nil
+}
+
+func closeDB(db *sql.DB) {
+	_ = store.Close(db)
+}
+
+func requireExistingDB() error {
+	if _, err := os.Stat(dbPath); err != nil {
+		return fmt.Errorf("memory index is unavailable")
+	}
+	return nil
 }
 
 // Version is set by the coordinated Trace bundle build
@@ -181,7 +225,7 @@ func versionCmd() *cobra.Command {
 
 func statusCmd() *cobra.Command {
 	return &cobra.Command{Use: "status", Short: "Print the number of stored memories", RunE: func(cmd *cobra.Command, args []string) error {
-		db, err := openDB()
+		db, err := readMemoryDB()
 		if err != nil {
 			return err
 		}
@@ -204,7 +248,7 @@ func rememberCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		id, err := store.NewMemoryID(cmd.Context(), db)
 		if err != nil {
 			return err
@@ -237,7 +281,7 @@ func recallCmd() *cobra.Command {
 		if _, err := store.QueryTerms(query); err != nil {
 			return err
 		}
-		db, err := openDB()
+		db, err := readMemoryDB()
 		if err != nil {
 			return err
 		}
@@ -286,7 +330,7 @@ func queryCmd() *cobra.Command {
 
 func overviewCmd() *cobra.Command {
 	return &cobra.Command{Use: "overview", Short: "Print a short summary of the memory database", RunE: func(cmd *cobra.Command, args []string) error {
-		db, err := openDB()
+		db, err := readMemoryDB()
 		if err != nil {
 			return err
 		}
@@ -312,7 +356,7 @@ func briefCmd() *cobra.Command {
 		// The header echoes words from the task redacted as a whole, so a
 		// split secret never appears; the search itself uses the raw words.
 		terms := store.DisplayTerms(task)
-		db, err := openDB()
+		db, err := readMemoryDB()
 		if err != nil {
 			return err
 		}
@@ -362,7 +406,7 @@ func setupCmd() *cobra.Command {
 
 func dashCmd() *cobra.Command {
 	return &cobra.Command{Use: "dash", Short: "Print the memory count and the 10 most recent memories", RunE: func(cmd *cobra.Command, args []string) error {
-		db, err := openDB()
+		db, err := readMemoryDB()
 		if err != nil {
 			return err
 		}
@@ -373,7 +417,7 @@ func dashCmd() *cobra.Command {
 			return err
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "memories: %d\n", n)
-		rows, err := db.Query("SELECT id, scope, substr(content, 1, 2048) FROM memories ORDER BY created_at DESC LIMIT 10")
+		rows, err := db.Query("SELECT id, scope, substr(content, 1, 65537) FROM memories ORDER BY created_at DESC LIMIT 10")
 		if err != nil {
 			return err
 		}
@@ -384,6 +428,7 @@ func dashCmd() *cobra.Command {
 				return err
 			}
 			scope, content = readRedacted(scope, content)
+			content, _ = truncateRedactedRunes(content, 2048)
 			fmt.Fprintf(cmd.OutOrStdout(), "  [%s] %s: %s\n", id, scope, content)
 		}
 		return rows.Err()
@@ -392,7 +437,7 @@ func dashCmd() *cobra.Command {
 
 func vizCmd() *cobra.Command {
 	return &cobra.Command{Use: "viz", Short: "Write viz.html beside the database showing up to 1,000 recent memories", RunE: func(cmd *cobra.Command, args []string) error {
-		db, err := openDB()
+		db, err := readMemoryDB()
 		if err != nil {
 			return err
 		}
@@ -429,7 +474,7 @@ func doctorCmd() *cobra.Command {
 		if err != nil {
 			return fmt.Errorf("database: %w", err)
 		}
-		defer db.Close()
+		defer closeDB(db)
 		fmt.Fprintln(cmd.OutOrStdout(), "trace-brain doctor: ok")
 		absolute, _ := filepath.Abs(dbPath)
 		fmt.Fprintf(cmd.OutOrStdout(), "database: %s\n", absolute)

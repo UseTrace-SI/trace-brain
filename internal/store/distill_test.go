@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -95,5 +96,41 @@ func TestSessionDistillationFiltersOneSession(t *testing.T) {
 	again, err := ScanSessionDistillation(ctx, db, "s-b", 100, 400)
 	if err != nil || again.Queued != 0 || again.AlreadyQueued != 1 {
 		t.Fatalf("second distill was not idempotent: %+v %v", again, err)
+	}
+}
+
+func TestRegressionSessionDistillationBoundsUnevenMemoryAndTurnIDs(t *testing.T) {
+	ctx := context.Background()
+	db := consolidationDB(t)
+	// 20 distinct memory IDs sharing only 2 distinct turn IDs used to panic
+	// when truncating turnIDs using memoryIDs's length check.
+	for i := 0; i < maxDistillEvidence+4; i++ {
+		turnID := "t1"
+		if i%2 == 1 {
+			turnID = "t2"
+		}
+		seedTurn(t, db, fmt.Sprintf("m-%02d", i), "s-uneven", turnID,
+			fmt.Sprintf("Turn %s (session s-uneven, seq %d): We use Vitest for tests.", turnID, i+1), int64(100+i))
+	}
+	report, err := ScanSessionDistillation(ctx, db, "s-uneven", 100, 500)
+	if err != nil {
+		t.Fatalf("ScanSessionDistillation failed: %v", err)
+	}
+	if report.Sessions != 1 || report.Queued != 1 {
+		t.Fatalf("unexpected distill report: %+v", report)
+	}
+	entries, _, err := ListConsolidation(ctx, db, ConsolidationQuery{Kind: ConsolidationDistill, Limit: 10})
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected 1 distilled proposal: %+v %v", entries, err)
+	}
+	detail, err := GetConsolidation(ctx, db, entries[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Payload.MemoryIDs) != maxDistillEvidence {
+		t.Fatalf("expected %d memory IDs, got %d", maxDistillEvidence, len(detail.Payload.MemoryIDs))
+	}
+	if len(detail.Payload.TurnIDs) != 2 {
+		t.Fatalf("expected 2 unique turn IDs, got %d (%v)", len(detail.Payload.TurnIDs), detail.Payload.TurnIDs)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 )
 
@@ -50,6 +51,26 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+var blockedWebhookCIDRs = func() []*net.IPNet {
+	cidrs := []string{
+		"0.0.0.0/8",      // "this" network (RFC 1122)
+		"100.64.0.0/10",  // shared address space / CGNAT (RFC 6598)
+		"198.18.0.0/15",  // benchmark testing (RFC 2544)
+		"240.0.0.0/4",    // reserved / broadcast (RFC 1112)
+		"64:ff9b::/96",   // NAT64 well-known prefix (RFC 6052)
+		"64:ff9b:1::/48", // NAT64 local-use prefix (RFC 8215)
+	}
+	out := make([]*net.IPNet, 0, len(cidrs))
+	for _, raw := range cidrs {
+		_, ipNet, err := net.ParseCIDR(raw)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, ipNet)
+	}
+	return out
+}()
+
 func isBlockedWebhookIP(ip net.IP, allowLoopback bool) bool {
 	if ip == nil {
 		return true
@@ -63,9 +84,13 @@ func isBlockedWebhookIP(ip net.IP, allowLoopback bool) bool {
 	if ip.IsPrivate() {
 		return true
 	}
-	// Block IPv4-mapped IPv6 private/link-local addresses as well.
+	// Normalize IPv4-mapped IPv6 addresses before CIDR matching.
+	candidate := ip
 	if v4 := ip.To4(); v4 != nil {
-		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+		candidate = v4
+	}
+	for _, blocked := range blockedWebhookCIDRs {
+		if blocked.Contains(candidate) {
 			return true
 		}
 	}
@@ -183,8 +208,42 @@ func readWebhookConfig() (webhookConfig, string, error) {
 	return config, path, nil
 }
 
+var webhookConfigMu sync.Mutex
+
+// withWebhookConfigLock serializes read-modify-write updates to webhooks.json
+// both within this process and across processes using an advisory lock file.
+func withWebhookConfigLock(fn func(path string) error) error {
+	path, err := WebhookConfigPath()
+	if err != nil {
+		return err
+	}
+	webhookConfigMu.Lock()
+	defer webhookConfigMu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lockFile, err := platform.OpenLockFile(path + ".lock")
+	if err != nil {
+		return fmt.Errorf("locking webhook registry: %w", err)
+	}
+	defer lockFile.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err = platform.TryLock(lockFile)
+		if err == nil {
+			break
+		}
+		if !platform.LockHeld(err) || time.Now().After(deadline) {
+			return fmt.Errorf("locking webhook registry: %w", err)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	defer platform.Unlock(lockFile)
+	return fn(path)
+}
+
 // writeWebhookConfig replaces the registry atomically with owner-only
-// permissions.
+// permissions and fsyncs the file before renaming.
 func writeWebhookConfig(config webhookConfig, path string) error {
 	stored := struct {
 		Version   int                        `json:"version"`
@@ -218,10 +277,14 @@ func writeWebhookConfig(config webhookConfig, path string) error {
 		temporary.Close()
 		return err
 	}
+	if err := temporary.Sync(); err != nil {
+		temporary.Close()
+		return err
+	}
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporary.Name(), path)
+	return platform.Rename(temporary.Name(), path)
 }
 
 // AddWebhook registers a delivery target for the database identified by key
@@ -239,19 +302,23 @@ func AddWebhook(key, rawURL, secret string, at int64) (Webhook, error) {
 	if err != nil {
 		return Webhook{}, err
 	}
-	config, path, err := readWebhookConfig()
+	var hook Webhook
+	err = withWebhookConfigLock(func(path string) error {
+		config, _, err := readWebhookConfig()
+		if err != nil {
+			return err
+		}
+		if len(config.Databases[key]) >= maxWebhooks {
+			return fmt.Errorf("webhook limit (%d) reached", maxWebhooks)
+		}
+		hook = Webhook{ID: newWebhookID(), URL: cleanURL, Secret: secret, CreatedAt: at}
+		if at <= 0 {
+			hook.CreatedAt = time.Now().UnixMilli()
+		}
+		config.Databases[key] = append(config.Databases[key], hook)
+		return writeWebhookConfig(config, path)
+	})
 	if err != nil {
-		return Webhook{}, err
-	}
-	if len(config.Databases[key]) >= maxWebhooks {
-		return Webhook{}, fmt.Errorf("webhook limit (%d) reached", maxWebhooks)
-	}
-	hook := Webhook{ID: newWebhookID(), URL: cleanURL, Secret: secret, CreatedAt: at}
-	if at <= 0 {
-		hook.CreatedAt = time.Now().UnixMilli()
-	}
-	config.Databases[key] = append(config.Databases[key], hook)
-	if err := writeWebhookConfig(config, path); err != nil {
 		return Webhook{}, err
 	}
 	return hook, nil
@@ -274,21 +341,29 @@ func RemoveWebhook(key, idOrURL string) (bool, error) {
 	if idOrURL == "" {
 		return false, fmt.Errorf("webhook id or URL is required")
 	}
-	config, path, err := readWebhookConfig()
-	if err != nil {
-		return false, err
-	}
-	kept := []Webhook{}
-	for _, h := range config.Databases[key] {
-		if h.ID != idOrURL && h.URL != idOrURL {
-			kept = append(kept, h)
+	var removed bool
+	err := withWebhookConfigLock(func(path string) error {
+		config, _, err := readWebhookConfig()
+		if err != nil {
+			return err
 		}
-	}
-	if len(kept) == len(config.Databases[key]) {
-		return false, nil
-	}
-	config.Databases[key] = kept
-	return true, writeWebhookConfig(config, path)
+		kept := []Webhook{}
+		for _, h := range config.Databases[key] {
+			if h.ID != idOrURL && h.URL != idOrURL {
+				kept = append(kept, h)
+			}
+		}
+		if len(kept) == len(config.Databases[key]) {
+			return nil
+		}
+		config.Databases[key] = kept
+		if err := writeWebhookConfig(config, path); err != nil {
+			return err
+		}
+		removed = true
+		return nil
+	})
+	return removed, err
 }
 
 // Legacy registrations: releases before 0.0.1 stored webhooks in the memory
@@ -341,34 +416,41 @@ func MoveLegacyWebhooks(ctx context.Context, db *sql.DB, key string) ([]Webhook,
 	if err != nil || len(legacy) == 0 {
 		return []Webhook{}, err
 	}
-	config, path, err := readWebhookConfig()
+	var moved []Webhook
+	err = withWebhookConfigLock(func(path string) error {
+		config, _, err := readWebhookConfig()
+		if err != nil {
+			return err
+		}
+		moved = []Webhook{}
+		for _, h := range legacy {
+			cleanURL, err := validateWebhookURL(h.URL)
+			if err != nil || strings.TrimSpace(h.Secret) == "" {
+				continue
+			}
+			duplicate := false
+			for _, existing := range config.Databases[key] {
+				duplicate = duplicate || existing.URL == cleanURL
+			}
+			if duplicate {
+				continue
+			}
+			if len(config.Databases[key]) >= maxWebhooks {
+				return fmt.Errorf("webhook limit (%d) reached", maxWebhooks)
+			}
+			h.URL = cleanURL
+			config.Databases[key] = append(config.Databases[key], h)
+			moved = append(moved, h)
+		}
+		if len(moved) > 0 {
+			if err := writeWebhookConfig(config, path); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	moved := []Webhook{}
-	for _, h := range legacy {
-		cleanURL, err := validateWebhookURL(h.URL)
-		if err != nil || strings.TrimSpace(h.Secret) == "" {
-			continue
-		}
-		duplicate := false
-		for _, existing := range config.Databases[key] {
-			duplicate = duplicate || existing.URL == cleanURL
-		}
-		if duplicate {
-			continue
-		}
-		if len(config.Databases[key]) >= maxWebhooks {
-			return nil, fmt.Errorf("webhook limit (%d) reached", maxWebhooks)
-		}
-		h.URL = cleanURL
-		config.Databases[key] = append(config.Databases[key], h)
-		moved = append(moved, h)
-	}
-	if len(moved) > 0 {
-		if err := writeWebhookConfig(config, path); err != nil {
-			return nil, err
-		}
 	}
 	if _, err := db.ExecContext(ctx, "DELETE FROM webhooks"); err != nil {
 		return nil, err
@@ -438,7 +520,18 @@ func webhookHTTPClient(allowLoopback bool, timeout time.Duration) *http.Client {
 					return nil, fmt.Errorf("webhook target IP blocked")
 				}
 			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+			var lastErr error
+			for _, ipAddr := range ips {
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+			}
+			if lastErr == nil {
+				lastErr = fmt.Errorf("dialing webhook host failed")
+			}
+			return nil, lastErr
 		},
 	}
 	return &http.Client{
@@ -481,18 +574,26 @@ func DispatchEvent(ctx context.Context, db *sql.DB, event string, payload map[st
 	if err != nil {
 		return
 	}
-	perHookTimeout := 1500 * time.Millisecond
+	totalBudget := min(time.Duration(len(hooks))*1500*time.Millisecond, 5*time.Second)
 	if deadline, ok := ctx.Deadline(); ok {
 		remaining := time.Until(deadline)
-		if remaining <= 100*time.Millisecond {
+		if remaining <= 150*time.Millisecond {
 			return
 		}
-		budget := remaining / time.Duration(len(hooks)+1)
-		if budget < perHookTimeout {
-			perHookTimeout = max(150*time.Millisecond, budget)
+		// Leave headroom so best-effort delivery never pushes a committed write
+		// past the caller's deadline (e.g. MCP tool timeouts).
+		capped := min(remaining/2, 1500*time.Millisecond)
+		if capped < totalBudget {
+			totalBudget = capped
 		}
 	}
+	perHookTimeout := min(1500*time.Millisecond, max(150*time.Millisecond, totalBudget/time.Duration(len(hooks))))
+	dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), totalBudget)
+	defer dispatchCancel()
 	for _, hook := range hooks {
+		if dispatchCtx.Err() != nil {
+			return
+		}
 		cleanURL, err := validateWebhookURL(hook.URL)
 		if err != nil {
 			continue
@@ -507,7 +608,7 @@ func DispatchEvent(ctx context.Context, db *sql.DB, event string, payload map[st
 		mac.Write(body)
 		signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 
-		reqCtx, cancel := context.WithTimeout(ctx, perHookTimeout)
+		reqCtx, cancel := context.WithTimeout(dispatchCtx, perHookTimeout)
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cleanURL, bytes.NewReader(body))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")

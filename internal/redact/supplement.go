@@ -39,19 +39,19 @@ const maxSupplementPasses = 4
 // until neither changes the text. A supplement marker can give key context
 // to the shared rules (its kind names a token or secret), so stopping after
 // one round would let a second redaction mask more than the first.
-func (r Redactor) withSupplement(s string) string {
-	s = r.text(s, false)
+func (r Redactor) withSupplement(s string, preserveLines bool) string {
+	s = r.text(s, preserveLines)
 	for i := 0; i < maxSupplementPasses; i++ {
-		next := supplement(s)
+		next := supplement(s, preserveLines)
 		if next == s {
 			return s
 		}
-		s = r.text(next, false)
+		s = r.text(next, preserveLines)
 	}
 	return s
 }
 
-func supplement(s string) string {
+func supplement(s string, preserveLines bool) string {
 	if s == "" {
 		return s
 	}
@@ -60,7 +60,7 @@ func supplement(s string) string {
 		if !strings.Contains(lower, p.hint) {
 			continue
 		}
-		replaced := p.rx.ReplaceAllStringFunc(s, func(v string) string { return marker(p.kind, v) })
+		replaced := replaceMatches(p.rx, s, p.kind, preserveLines)
 		if replaced != s {
 			s = replaced
 			lower = strings.ToLower(s)

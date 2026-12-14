@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"container/heap"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -128,6 +129,32 @@ type scoredCandidate struct {
 	createdAt int64
 	score     float64
 	hash      string
+}
+
+func candidateBetter(a, b scoredCandidate) bool {
+	if a.score != b.score {
+		return a.score > b.score
+	}
+	if a.createdAt != b.createdAt {
+		return a.createdAt > b.createdAt
+	}
+	return a.id < b.id
+}
+
+// candidateMinHeap keeps the worst candidate at index 0 so a bounded top-K
+// selection can discard lower-ranked candidates in O(log K) without sorting N.
+type candidateMinHeap []scoredCandidate
+
+func (h candidateMinHeap) Len() int           { return len(h) }
+func (h candidateMinHeap) Less(i, j int) bool { return candidateBetter(h[j], h[i]) }
+func (h candidateMinHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *candidateMinHeap) Push(x any)        { *h = append(*h, x.(scoredCandidate)) }
+func (h *candidateMinHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+	return item
 }
 
 type candidateRow struct {
@@ -293,101 +320,159 @@ func searchVectors(ctx context.Context, db searchReader, in SearchRequest, out S
 		FROM memories m LEFT JOIN semantic_embeddings e ON e.memory_id=m.id AND e.endpoint=? AND e.model=? AND e.digest=? WHERE 1=1`
 	filter, selected := searchFilter(in)
 	query += filter + " LIMIT 100001"
-	rows, err := db.QueryContext(ctx, query, append(append([]any{}, identity...), selected...)...)
+	queryArgs := append(append([]any{}, identity...), selected...)
+
+	topK := max(in.Limit*4, in.Limit+64)
+	scanPass := func(countStats bool, cutoff *scoredCandidate, capK int) ([]scoredCandidate, bool, error) {
+		rows, err := db.QueryContext(ctx, query, queryArgs...)
+		if err != nil {
+			return nil, false, err
+		}
+		defer rows.Close()
+		var top candidateMinHeap
+		if capK > 0 {
+			top = make(candidateMinHeap, 0, capK)
+		}
+		var all []scoredCandidate
+		dropped := false
+		scanned := 0
+		for rows.Next() {
+			scanned++
+			if scanned > 100000 {
+				return nil, false, fmt.Errorf("semantic scan exceeds 100000 memories; choose a narrower scope")
+			}
+			var c scoredCandidate
+			var stored sql.NullString
+			var dim int
+			// Neither blob escapes this iteration. Scan can borrow the driver's
+			// buffers until Next instead of copying them into owned byte slices.
+			var content, encoded sql.RawBytes
+			if err := rows.Scan(&c.rowid, &c.id, &c.createdAt, &stored, &c.hash, &dim, &content, &encoded); err != nil {
+				return nil, false, err
+			}
+			if c.hash == "" {
+				if countStats {
+					out.MissingVectors++
+				}
+				continue
+			}
+			if stored.Valid && stored.String != c.hash {
+				if countStats {
+					out.StaleVectors++
+				}
+				continue
+			}
+			if !stored.Valid && (len(content) > 65536 || !utf8.Valid(content) || c.hash != ContentHash(string(content))) {
+				if countStats {
+					out.StaleVectors++
+				}
+				continue
+			}
+			if dim != len(scorer.query) {
+				if countStats {
+					out.StaleVectors++
+				}
+				continue
+			}
+			score, ok := scorer.score(encoded)
+			if !ok {
+				if countStats {
+					out.StaleVectors++
+				}
+				continue
+			}
+			c.score = score
+			if countStats {
+				out.IndexedMemories++
+			}
+			if c.score < in.MinScore {
+				continue
+			}
+			if cutoff != nil && !candidateBetter(*cutoff, c) {
+				continue
+			}
+			if capK > 0 {
+				if len(top) < capK {
+					heap.Push(&top, c)
+				} else if candidateBetter(c, top[0]) {
+					top[0] = c
+					heap.Fix(&top, 0)
+					dropped = true
+				} else {
+					dropped = true
+				}
+			} else {
+				all = append(all, c)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, false, err
+		}
+		if capK > 0 {
+			all = top
+		}
+		sort.Slice(all, func(i, j int) bool {
+			return candidateBetter(all[i], all[j])
+		})
+		return all, dropped, nil
+	}
+
+	candidates, dropped, err := scanPass(true, nil, topK)
 	if err != nil {
 		return out, err
 	}
-	defer rows.Close()
-	candidates := []scoredCandidate{}
-	scanned := 0
-	for rows.Next() {
-		scanned++
-		if scanned > 100000 {
-			return out, fmt.Errorf("semantic scan exceeds 100000 memories; choose a narrower scope")
-		}
-		var c scoredCandidate
-		var stored sql.NullString
-		var dim int
-		// Neither blob escapes this iteration. Scan can borrow the driver's
-		// buffers until Next instead of copying them into owned byte slices.
-		var content, encoded sql.RawBytes
-		if err := rows.Scan(&c.rowid, &c.id, &c.createdAt, &stored, &c.hash, &dim, &content, &encoded); err != nil {
-			return out, err
-		}
-		if c.hash == "" {
-			out.MissingVectors++
-			continue
-		}
-		if stored.Valid && stored.String != c.hash {
-			out.StaleVectors++
-			continue
-		}
-		if !stored.Valid && (len(content) > 65536 || !utf8.Valid(content) || c.hash != ContentHash(string(content))) {
-			out.StaleVectors++
-			continue
-		}
-		if dim != len(scorer.query) {
-			out.StaleVectors++
-			continue
-		}
-		score, ok := scorer.score(encoded)
-		if !ok {
-			out.StaleVectors++
-			continue
-		}
-		c.score = score
-		out.IndexedMemories++
-		if c.score >= in.MinScore {
-			candidates = append(candidates, c)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return out, err
-	}
-	rows.Close()
-	sort.Slice(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if a.score != b.score {
-			return a.score > b.score
-		}
-		if a.createdAt != b.createdAt {
-			return a.createdAt > b.createdAt
-		}
-		return a.id < b.id
-	})
+
 	// Validate, bound and redact only the rows that would be returned, in
 	// rank order. A row whose content no longer matches its vector is stale;
 	// a row whose provenance exceeds output bounds or contains protected text
 	// is skipped and counted rather than failing the whole query.
-	for start := 0; start < len(candidates) && len(out.Memories) < in.Limit; {
-		end := min(len(candidates), start+in.Limit-len(out.Memories)+8)
-		batch := candidates[start:end]
-		start = end
-		details, err := candidateDetails(ctx, db, identity, batch, in)
+	drainCandidates := func(list []scoredCandidate) error {
+		for start := 0; start < len(list) && len(out.Memories) < in.Limit; {
+			end := min(len(list), start+in.Limit-len(out.Memories)+8)
+			batch := list[start:end]
+			start = end
+			details, err := candidateDetails(ctx, db, identity, batch, in)
+			if err != nil {
+				return err
+			}
+			for _, c := range batch {
+				if len(out.Memories) == in.Limit {
+					break
+				}
+				row, ok := details[c.rowid]
+				if !ok || row.ID != c.id || row.hash != c.hash || len(row.content) > 65536 || !utf8.ValidString(row.content) || row.hash != ContentHash(row.content) {
+					// Changed or removed since the scan, or a stored fingerprint
+					// that no longer matches (for example after a redaction
+					// algorithm change).
+					out.StaleVectors++
+					out.IndexedMemories--
+					continue
+				}
+				item := row.SearchMemory
+				item.Score = c.score
+				if !validProvenance(item) {
+					out.SkippedMalformed++
+					continue
+				}
+				item.Content, item.ContentTruncated = snippet(row.content)
+				out.Memories = append(out.Memories, item)
+			}
+		}
+		return nil
+	}
+	if err := drainCandidates(candidates); err != nil {
+		return out, err
+	}
+	// If many top-ranked candidates were malformed or stale and lower-ranked
+	// candidates were dropped by the bounded heap, inspect the remainder once.
+	if dropped && len(out.Memories) < in.Limit && len(candidates) > 0 {
+		cutoff := candidates[len(candidates)-1]
+		rest, _, err := scanPass(false, &cutoff, 0)
 		if err != nil {
 			return out, err
 		}
-		for _, c := range batch {
-			if len(out.Memories) == in.Limit {
-				break
-			}
-			row, ok := details[c.rowid]
-			if !ok || row.ID != c.id || row.hash != c.hash || len(row.content) > 65536 || !utf8.ValidString(row.content) || row.hash != ContentHash(row.content) {
-				// Changed or removed since the scan, or a stored fingerprint
-				// that no longer matches (for example after a redaction
-				// algorithm change).
-				out.StaleVectors++
-				out.IndexedMemories--
-				continue
-			}
-			item := row.SearchMemory
-			item.Score = c.score
-			if !validProvenance(item) {
-				out.SkippedMalformed++
-				continue
-			}
-			item.Content, item.ContentTruncated = snippet(row.content)
-			out.Memories = append(out.Memories, item)
+		if err := drainCandidates(rest); err != nil {
+			return out, err
 		}
 	}
 	if out.SkippedMalformed > 0 {

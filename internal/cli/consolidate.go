@@ -27,7 +27,7 @@ func consolidateScanCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		ctx, cancel := context.WithTimeout(cmd.Context(), 10*time.Second)
 		defer cancel()
 		report, err := store.ScanConsolidation(ctx, db, time.Now().UnixMilli())
@@ -116,11 +116,14 @@ func consolidateShowCmd() *cobra.Command {
 
 func consolidateApplyCmd() *cobra.Command {
 	return &cobra.Command{Use: "apply ID", Args: cobra.ExactArgs(1), Short: "Apply one pending proposal and record how to undo it", RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireExistingDB(); err != nil {
+			return err
+		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
 		defer cancel()
 		entry, err := store.ApplyConsolidation(ctx, db, args[0], time.Now().UnixMilli())
@@ -133,11 +136,14 @@ func consolidateApplyCmd() *cobra.Command {
 
 func consolidateRejectCmd() *cobra.Command {
 	return &cobra.Command{Use: "reject ID", Args: cobra.ExactArgs(1), Short: "Dismiss a pending proposal permanently", RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireExistingDB(); err != nil {
+			return err
+		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		if err := store.RejectConsolidation(cmd.Context(), db, args[0], time.Now().UnixMilli()); err != nil {
 			return err
 		}
@@ -147,11 +153,14 @@ func consolidateRejectCmd() *cobra.Command {
 
 func consolidateUndoCmd() *cobra.Command {
 	return &cobra.Command{Use: "undo ID", Args: cobra.ExactArgs(1), Short: "Reverse an applied proposal", RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireExistingDB(); err != nil {
+			return err
+		}
 		db, err := openDB()
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
 		defer cancel()
 		if err := store.UndoConsolidation(ctx, db, args[0], time.Now().UnixMilli()); err != nil {
@@ -251,7 +260,7 @@ func consolidateSynthesizeCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		results, err := store.Search(ctx, db, store.SearchOpts{Query: query, Limit: limit, ExcludeDocuments: true})
 		if err != nil {
 			return err

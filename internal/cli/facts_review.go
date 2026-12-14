@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -83,6 +84,11 @@ func factsReviewCmd(scope *string) *cobra.Command {
 			out.Claims, out.Truncated, err = store.ReviewFacts(ctx, db, words, asOf, validAt, out.TraceDB)
 			if err != nil {
 				return err
+			}
+			r := redact.Redactor{}
+			for i := range out.Claims {
+				out.Claims[i].Subject = r.Text(out.Claims[i].Subject)
+				out.Claims[i].Object = r.Text(out.Claims[i].Object)
 			}
 			out.Status = "ready"
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(out)

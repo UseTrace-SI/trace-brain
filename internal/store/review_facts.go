@@ -108,11 +108,15 @@ func ReviewFacts(ctx context.Context, db queryer, words []string, knownAt, valid
 			!validFactCapture(content, hash, capturedAt, knownAt) {
 			continue
 		}
-		fact.Subject, err = factText(fact.Subject, 256)
+		// Reject fields truncated by SQL substr before trimming/redaction.
+		if len(fact.Subject) > 256 || len(fact.Object) > 1024 {
+			continue
+		}
+		fact.Subject, err = factText(redactor.Text(fact.Subject), 256)
 		if err != nil {
 			continue
 		}
-		fact.Object, err = factText(fact.Object, 1024)
+		fact.Object, err = factText(redactor.Text(fact.Object), 1024)
 		if err != nil {
 			continue
 		}

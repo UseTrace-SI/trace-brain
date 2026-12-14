@@ -1,12 +1,9 @@
 package documents
 
 import (
-	"bytes"
 	"context"
 	"encoding/xml"
 	"fmt"
-	"io"
-	"sort"
 	"strings"
 )
 
@@ -30,7 +27,7 @@ func PPTX(ctx context.Context, data []byte) (string, error) {
 			slideNames = append(slideNames, name)
 		}
 	}
-	sort.Strings(slideNames)
+	sortNumberedParts(slideNames, "ppt/slides/slide", ".xml")
 	var builder strings.Builder
 	for _, name := range slideNames {
 		if err := ctx.Err(); err != nil {
@@ -38,7 +35,7 @@ func PPTX(ctx context.Context, data []byte) (string, error) {
 		}
 		content, err := readPart(parts[name], 4<<20)
 		if err != nil {
-			continue
+			return "", fmt.Errorf("reading PPTX slide %s: %w", name, err)
 		}
 		text, err := extractSlideText(ctx, content, MaxTextBytes-builder.Len())
 		if err != nil {
@@ -66,10 +63,8 @@ func PPTX(ctx context.Context, data []byte) (string, error) {
 }
 
 func extractSlideText(ctx context.Context, data []byte, budget int) (string, error) {
-	decoder := xml.NewDecoder(bytes.NewReader(data))
 	var out strings.Builder
 	var current strings.Builder
-	depth := 0
 	inText := false
 	hasLine := false
 	flush := func() error {
@@ -92,23 +87,9 @@ func extractSlideText(ctx context.Context, data []byte, budget int) (string, err
 		hasLine = true
 		return nil
 	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		token, err := decoder.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", fmt.Errorf("PPTX XML is malformed")
-		}
+	err := scanXML(ctx, data, func(token xml.Token, _ []xml.Name) error {
 		switch node := token.(type) {
 		case xml.StartElement:
-			depth++
-			if depth > 128 {
-				return "", fmt.Errorf("PPTX XML exceeds depth budget")
-			}
 			if node.Name.Local == "t" {
 				inText = true
 				current.Reset()
@@ -116,7 +97,7 @@ func extractSlideText(ctx context.Context, data []byte, budget int) (string, err
 		case xml.CharData:
 			if inText {
 				if out.Len()+current.Len()+len(node) > budget {
-					return "", fmt.Errorf("PPTX extracted text exceeds 128 KiB")
+					return fmt.Errorf("PPTX extracted text exceeds 128 KiB")
 				}
 				current.Write(node)
 			}
@@ -124,13 +105,14 @@ func extractSlideText(ctx context.Context, data []byte, budget int) (string, err
 			if node.Name.Local == "t" && inText {
 				inText = false
 				if err := flush(); err != nil {
-					return "", err
+					return err
 				}
 			}
-			if depth > 0 {
-				depth--
-			}
 		}
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("PPTX slide XML invalid: %w", err)
 	}
 	return out.String(), nil
 }

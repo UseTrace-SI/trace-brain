@@ -146,13 +146,32 @@ func excludeStandaloneDatabase(ctx context.Context) error {
 	return file.Close()
 }
 
+// gitEnv returns os.Environ() with GIT_* variables scrubbed and LC_ALL=C set
+// so ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE values cannot redirect
+// git -C <root> to an unintended repository.
+func gitEnv() []string {
+	base := os.Environ()
+	env := make([]string, 0, len(base)+1)
+	for _, kv := range base {
+		key, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(key, "GIT_") || key == "LC_ALL" || key == "LANG" || key == "LANGUAGE" {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "LC_ALL=C")
+}
+
 // standaloneExcluded reports whether root's Git exclude file already lists
 // .trace-brain, and the file's path.
 func standaloneExcluded(ctx context.Context, root string) (bool, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--git-path", "info/exclude")
-	command.Env = append(os.Environ(), "LC_ALL=C")
+	command.Env = gitEnv()
 	out, err := command.Output()
 	if err != nil {
 		return false, "", fmt.Errorf("finding the Git exclude file: %w", err)

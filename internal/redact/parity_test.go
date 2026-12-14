@@ -71,8 +71,8 @@ func TestParityCorpus(t *testing.T) {
 	}
 }
 
-// redact.go is trace-cli's internal/redact/redact.go with one line changed
-// (Text applies the supplement). Pinning its hash makes a rule edited in only
+// redact.go is trace-cli's internal/redact/redact.go with Text and LineText
+// routed through withSupplement. Pinning its hash makes a rule edited in only
 // one repository fail the build: land the change in trace-cli, copy the file,
 // regenerate the corpus and update the pin.
 func TestParityRulesMatchTraceCLI(t *testing.T) {
@@ -82,11 +82,16 @@ func TestParityRulesMatchTraceCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
-	const local, shared = "return r.withSupplement(s)", "return r.text(s, false)"
-	if bytes.Count(data, []byte(local)) != 1 {
-		t.Fatalf("redact.go must call withSupplement exactly once from Text")
+	const (
+		localText, sharedText = "return r.withSupplement(s, false)", "return r.text(s, false)"
+		localLine, sharedLine = "return r.withSupplement(s, true)", "return r.text(s, true)"
+	)
+	if bytes.Count(data, []byte(localText)) != 1 || bytes.Count(data, []byte(localLine)) != 1 {
+		t.Fatalf("redact.go must call withSupplement once each from Text and LineText")
 	}
-	sum := sha256.Sum256(bytes.Replace(data, []byte(local), []byte(shared), 1))
+	normalized := bytes.Replace(data, []byte(localText), []byte(sharedText), 1)
+	normalized = bytes.Replace(normalized, []byte(localLine), []byte(sharedLine), 1)
+	sum := sha256.Sum256(normalized)
 	if got := hex.EncodeToString(sum[:]); got != set.RedactGoSHA256 {
 		t.Fatalf("redact.go differs from trace-cli %s (sha256 %s, pinned %s); change redaction rules in both repositories", set.TraceCLICommit, got, set.RedactGoSHA256)
 	}

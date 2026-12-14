@@ -44,7 +44,7 @@ func embedCmd(factory modelFactory) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer closeDB(db)
 		rows, err := db.QueryContext(ctx, `SELECT m.id,substr(m.content,1,65537),COALESCE(e.content_hash,'') FROM memories m LEFT JOIN semantic_embeddings e ON e.memory_id=m.id AND e.endpoint=? AND e.model=? AND e.digest=? ORDER BY m.id LIMIT ? OFFSET ?`, provider.Origin(), model, digest, limit+1, offset)
 		if err != nil {
 			return err
