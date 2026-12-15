@@ -40,7 +40,7 @@ are missing. That includes `status`, `recall`, `remember`, `setup`, `doctor` and
 
 | Path | Purpose |
 | --- | --- |
-| `memory.db` | The database: memories, the keyword index, revisions, import links, facts, captured evidence, learned vectors, document records, patterns, webhooks and the consolidation review queue |
+| `memory.db` | The database: memories, the keyword index, revisions, import links, facts, captured evidence, learned vectors, document records, patterns and the consolidation review queue (webhooks are stored separately in user config `webhooks.json`) |
 | `memory.db-wal`, `memory.db-shm` | SQLite write-ahead log files, present while the database is in use |
 | `viz.html` | Written beside the database by `trace-brain viz` |
 | `memory.db.watch.lock`, `.watch.pid`, `.watch.log`, `.watch.stop`, `.watch.ack` | Watcher state, see [ingest.md](ingest.md#watching) |
@@ -69,7 +69,7 @@ its derived memories from the recovered Trace history.
 ## Schema and migrations
 
 The database records its schema version in `PRAGMA user_version`. This version of
-trace-brain writes schema version 9.
+trace-brain writes schema version 10.
 
 | Version | Change |
 | --- | --- |
@@ -82,6 +82,7 @@ trace-brain writes schema version 9.
 | 7 | Webhooks and patterns |
 | 8 | `redact-v4` re-redaction and fingerprints |
 | 9 | Reversible consolidation review queue |
+| 10 | Memories source and session index |
 
 How upgrades work:
 
@@ -197,8 +198,9 @@ Consolidation:
 
 ## Platforms and build
 
-- macOS and Linux are supported, and CI builds and tests on both. The code does not
-  build for Windows.
+- macOS and Linux run the full CI suite; Windows builds are cross-compiled
+  (`windows/amd64` and `windows/arm64`) and smoke-tested on `windows-latest`
+  in CI.
 - trace-brain is pure Go. SQLite is the pure-Go `modernc.org/sqlite` driver, so no
   C compiler is needed and builds work with `CGO_ENABLED=0`.
 - `go.mod` declares the language version Go 1.26 and selects the Go 1.27.5

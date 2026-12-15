@@ -31,9 +31,11 @@ trace-brain webhook remove https://hooks.example.com/trace-brain
 ```
 
 A database holds at most 16 webhooks. Webhooks are keyed to the memory database you
-select with `--db` and stored outside the repository in your private user state
-(`~/.trace/brain/webhooks.json`, mode `0600`) so signing secrets stay out of project
-databases.
+select with `--db` and stored outside the repository in your private user
+configuration directory (`$XDG_CONFIG_HOME/trace-brain/webhooks.json` when
+`XDG_CONFIG_HOME` is set to an absolute path, otherwise `trace-brain/webhooks.json`
+under the OS user config directory, mode `0600`) so signing secrets stay out of
+project databases.
 
 ## Events
 
