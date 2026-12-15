@@ -115,6 +115,11 @@ func loadMarkerKey(path string) ([]byte, error) {
 	_ = os.MkdirAll(filepath.Dir(path), 0700) // publishMarkerKey reports failures.
 	unlock, lockErr := lockMarkerKey(path + ".lock")
 	if lockErr != nil {
+		// Another process may have finished creating or repairing the key
+		// while we waited for the lock.
+		if key, readErr := readMarkerKey(path); readErr == nil {
+			return key, nil
+		}
 		// Without the lock only a missing key may be published: link-first-wins
 		// never replaces a key. Repairing a damaged key unlocked could move aside
 		// a key another process has just published, so refuse; the caller then
@@ -186,8 +191,9 @@ func publishMarkerKey(path string) ([]byte, error) {
 }
 
 // markerKeyLockWait bounds how long a process waits for another to finish
-// creating or repairing the key before it proceeds without the lock.
-var markerKeyLockWait = 500 * time.Millisecond
+// creating or repairing the key before it proceeds without the lock. It must
+// exceed platform.Rename's Windows sharing-violation retry window (2s).
+var markerKeyLockWait = 3 * time.Second
 
 var errDamagedMarkerKey = errors.New("marker key is damaged")
 
