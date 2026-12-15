@@ -99,8 +99,8 @@ jobs:
           CGO_ENABLED: '0'
       - name: Vet
         run: go vet ./...
-      - name: Platform helper tests
-        run: go test -count=1 -timeout=5m ./internal/platform/...
+      - name: Full Windows package test suite
+        run: go test -count=1 -timeout=10m ./...
       - name: Smoke test the binary
         run: |
           go build -o trace-brain.exe ./cmd/trace-brain
