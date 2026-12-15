@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -61,7 +62,7 @@ func TestMarkerMatchesTraceCLIDerivationForSharedKey(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("TRACE_HOME", home)
 	path, err := markerKeyPath()
-	if err != nil || path != home+"/redaction.key" {
+	if err != nil || path != filepath.Join(home, markerKeyFile) {
 		t.Fatalf("key path %q %v", path, err)
 	}
 	t.Setenv("TRACE_HOME", "relative/dir")

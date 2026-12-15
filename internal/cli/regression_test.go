@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -57,49 +58,51 @@ CREATE TABLE turns(id TEXT,session_id TEXT,seq INTEGER,prompt TEXT,reasoning TEX
 	if err := db.QueryRow("SELECT count(*) FROM memories WHERE content_hash IS NULL OR content_hash=''").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("imported memories without fingerprint: %d %v", n, err)
 	}
-	calls := filepath.Join(dir, "calls")
-	agent := "cat >/dev/null; echo call >> '" + calls + "'; echo extracted"
-	for i := 0; i < 2; i++ {
-		if err := importTrace(context.Background(), io.Discard, source, agent, true); err != nil {
-			t.Fatal(err)
+	if runtime.GOOS != "windows" {
+		calls := filepath.Join(dir, "calls")
+		agent := "cat >/dev/null; echo call >> '" + calls + "'; echo extracted"
+		for i := 0; i < 2; i++ {
+			if err := importTrace(context.Background(), io.Discard, source, agent, true); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	b, err := os.ReadFile(calls)
-	if err != nil || string(b) != "call\n" {
-		t.Fatalf("unchanged extraction reran: %q %v", b, err)
-	}
-	// A shell-launched agent can spawn children that inherit stdout. Stopping
-	// extraction must cancel those children, not wait for their inherited pipe.
-	marker := filepath.Join(dir, "agent-started")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- importTrace(ctx, io.Discard, source, "echo started > '"+marker+"'; sleep 30", true) }()
-	deadline := time.Now().Add(2 * time.Second * raceSlowdown)
-	for {
-		if _, err := os.Stat(marker); err == nil {
-			break
+		b, err := os.ReadFile(calls)
+		if err != nil || string(b) != "call\n" {
+			t.Fatalf("unchanged extraction reran: %q %v", b, err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("extraction agent did not start")
+		// A shell-launched agent can spawn children that inherit stdout. Stopping
+		// extraction must cancel those children, not wait for their inherited pipe.
+		marker := filepath.Join(dir, "agent-started")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- importTrace(ctx, io.Discard, source, "echo started > '"+marker+"'; sleep 30", true) }()
+		deadline := time.Now().Add(2 * time.Second * raceSlowdown)
+		for {
+			if _, err := os.Stat(marker); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("extraction agent did not start")
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	// External extraction must not hold the writer lock while waiting on a model.
-	writeCtx, writeCancel := context.WithTimeout(context.Background(), time.Second*raceSlowdown)
-	if _, err := db.ExecContext(writeCtx, "INSERT INTO memories(id,scope,content,created_at) VALUES('during-extract','manual','available',1)"); err != nil {
+		// External extraction must not hold the writer lock while waiting on a model.
+		writeCtx, writeCancel := context.WithTimeout(context.Background(), time.Second*raceSlowdown)
+		if _, err := db.ExecContext(writeCtx, "INSERT INTO memories(id,scope,content,created_at) VALUES('during-extract','manual','available',1)"); err != nil {
+			writeCancel()
+			t.Fatalf("extractor blocked an independent writer: %v", err)
+		}
 		writeCancel()
-		t.Fatalf("extractor blocked an independent writer: %v", err)
-	}
-	writeCancel()
-	cancel()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("cancelled extraction reported success")
+		cancel()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("cancelled extraction reported success")
+			}
+		case <-time.After(2 * time.Second * raceSlowdown): // well below the child's 30 s sleep
+			t.Fatal("agent child prevented cancellation")
 		}
-	case <-time.After(2 * time.Second * raceSlowdown): // well below the child's 30 s sleep
-		t.Fatal("agent child prevented cancellation")
 	}
 	if _, err := src.Exec("DROP TABLE turns"); err != nil {
 		t.Fatal(err)

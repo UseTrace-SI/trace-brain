@@ -179,6 +179,7 @@ func TestMigrationUpgradesPreVersioningDatabaseWithoutDataLoss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer db.Close()
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
 		t.Fatalf("reopen changed version: %d %v", version, err)
 	}

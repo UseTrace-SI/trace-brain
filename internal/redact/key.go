@@ -205,7 +205,7 @@ func readMarkerKey(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("marker key %s is not a regular file", path)
 	}
-	f, err := os.Open(path)
+	f, err := openMarkerKey(path)
 	if err != nil {
 		return nil, err
 	}
@@ -222,6 +222,25 @@ func readMarkerKey(path string) ([]byte, error) {
 		return nil, errDamagedMarkerKey
 	}
 	return key, nil
+}
+
+// openMarkerKey opens the key for reading. On Windows another process that
+// is moving a damaged key aside holds it without sharing for a moment, and the
+// open fails with a sharing violation; it is repeated for up to
+// markerKeyLockWait, so the key is read once the rename is done.
+func openMarkerKey(path string) (*os.File, error) {
+	deadline := time.Now().Add(markerKeyLockWait)
+	delay := time.Millisecond
+	for {
+		f, err := os.Open(path)
+		if err == nil || !platform.IsSharingViolation(err) || !time.Now().Before(deadline) {
+			return f, err
+		}
+		time.Sleep(delay)
+		if delay < 32*time.Millisecond {
+			delay *= 2
+		}
+	}
 }
 
 // CheckMarkerKey reports whether the per-install marker key exists as a

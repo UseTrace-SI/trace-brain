@@ -3,11 +3,12 @@ package cli
 import (
 	"context"
 	"database/sql"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 )
 
 func writeTree(t *testing.T, root string, files map[string]string) {
@@ -66,8 +67,7 @@ func TestSessionEvidenceOmitsExcludedFileChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	traceDB := filepath.Join(root, ".trace", "trace.db")
-	u := url.URL{Scheme: "file", Path: traceDB}
-	src, err := sql.Open("sqlite", u.String())
+	src, err := sql.Open("sqlite", platform.FileURI(traceDB, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

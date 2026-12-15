@@ -7,12 +7,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestExtractionUsesChangedEvidenceAndRedactsOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell extraction command")
+	}
 	dir := t.TempDir()
 	source := filepath.Join(dir, "trace.db")
 	dbPath = filepath.Join(dir, "memory.db")
@@ -97,6 +101,9 @@ func TestRegressionImportRejectsOversizedMemoryContent(t *testing.T) {
 // writer changes it while the agent is working, the post-agent write must
 // re-check inside its transaction and skip the now-stale extraction.
 func TestRegressionConcurrentExtractRechecksFingerprintInWriteTx(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell extraction command")
+	}
 	dir := t.TempDir()
 	source := filepath.Join(dir, "trace.db")
 	dbPath = filepath.Join(dir, "memory.db")

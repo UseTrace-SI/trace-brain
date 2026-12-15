@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -117,7 +118,7 @@ func TestDamagedKeyIsMovedAsideUnderAPrivateLock(t *testing.T) {
 	if !kept["first damage"] || !kept["second damage"] {
 		t.Fatalf("a damaged copy was overwritten: %v", kept)
 	}
-	if info, err := os.Lstat(path + ".lock"); err != nil || info.Mode().Perm() != 0600 || !info.Mode().IsRegular() {
+	if info, err := os.Lstat(path + ".lock"); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) || !info.Mode().IsRegular() {
 		t.Fatalf("lock file: %v %v", info, err)
 	}
 	// A symlinked lock file is never followed; the key is still created,
