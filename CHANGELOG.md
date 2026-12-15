@@ -37,6 +37,13 @@ Changes after the 0.0.1 source (`669132a`, pinned in the platform's
   in addition to `--secret`, with locked atomic config writes and stricter SSRF
   IP filtering.
 
+### Fixed
+
+- **Slack webhook redaction.** The pattern now requires the same
+  start-of-credential boundary as the other provider patterns, so a webhook
+  URL glued to a preceding letter is no longer treated as a credential.
+  Mirrors the trace-cli redactor.
+
 ## [0.0.1] - 2026-12-09
 
 First public release in the coordinated 0.0.1 bundle (source `669132a`).
