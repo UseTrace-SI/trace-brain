@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -119,5 +120,21 @@ func TestConsolidateSynthesisIsOptInAndQueuesReviewedNote(t *testing.T) {
 	var applied map[string]any
 	if err := json.Unmarshal(runBrain(t, path, "consolidate", "apply", queued.Proposal.ID), &applied); err != nil || applied["output_id"] == "" {
 		t.Fatalf("apply: %v %v", applied, err)
+	}
+}
+
+func TestConsolidateSynthesizeValidatesInputsBeforeOpeningDatabase(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "sub", "memory.db")
+	for _, args := range [][]string{
+		{"consolidate", "synthesize", "--query", "stripe", "--model", "bad model!", "--endpoint", "http://127.0.0.1:11434"},
+		{"consolidate", "synthesize", "--query", "stripe", "--model", "m:1", "--endpoint", "https://remote.example.invalid"},
+		{"consolidate", "synthesize", "--query", "stripe", "--model", "m:1", "--endpoint", "http://127.0.0.1:11434"},
+	} {
+		if err := runBrainError(t, missing, args...); err == nil {
+			t.Fatalf("%v succeeded on missing DB or bad input", args)
+		}
+		if _, err := os.Stat(missing); !os.IsNotExist(err) {
+			t.Fatalf("%v created empty DB file", args)
+		}
 	}
 }

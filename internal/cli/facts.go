@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -168,7 +169,7 @@ func factsCmd() *cobra.Command {
 		for i := range result.Facts {
 			result.Facts[i] = readFact(result.Facts[i])
 		}
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"result": result, "at": options.At, "known_at": options.KnownAt, "scope": scope, "evidence_check": store.FactEvidenceCheck(options.EvidenceMode), "local_only": true})
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"result": result, "at": options.At, "known_at": options.KnownAt, "scope": (redact.Redactor{}).Text(scope), "evidence_check": store.FactEvidenceCheck(options.EvidenceMode), "local_only": true})
 	}}
 	factQueryFlags(graph, &graphTimes, 100)
 	graph.Flags().IntVar(&depth, "depth", 3, "maximum traversal depth (1–8)")

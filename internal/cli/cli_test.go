@@ -3,6 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,5 +169,90 @@ func TestWatchZombieStartupDetectionAndTransientPollRetry(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("watcher exited with error after stop: %v", err)
+	}
+
+	// 3. runWatcher must refuse a symlinked .watch.lock without following it.
+	linkDir := t.TempDir()
+	target := filepath.Join(linkDir, "outside.txt")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lockLink := filepath.Join(linkDir, "memory.db.watch.lock")
+	if err := os.Symlink(target, lockLink); err == nil {
+		if err := runWatcher(context.Background(), filepath.Join(linkDir, "memory.db"), time.Second, func(context.Context) error { return nil }); err == nil {
+			t.Fatal("runWatcher followed a symlinked .watch.lock")
+		}
+	}
+}
+
+func TestPatternsHandlesMissingToolCallsColumnAndCapsLongSequences(t *testing.T) {
+	t.Setenv("TRACE_HOME", t.TempDir())
+	dir := t.TempDir()
+	dbFile := filepath.Join(dir, "memory.db")
+
+	// 1. Trace DB without turns.tool_calls column must succeed cleanly.
+	oldTrace := filepath.Join(dir, "old_trace.db")
+	src, err := sql.Open("sqlite", oldTrace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.Exec(`CREATE TABLE turns(id TEXT, prompt TEXT);
+		INSERT INTO turns VALUES('t1','run unit tests'),('t2','run unit tests');`); err != nil {
+		t.Fatal(err)
+	}
+	src.Close()
+
+	var out bytes.Buffer
+	cmd := newRoot()
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--db", dbFile, "patterns", "--trace-db", oldTrace, "--json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("patterns on DB without tool_calls: %v (%s)", err, &out)
+	}
+	if !strings.Contains(out.String(), "run unit tests") {
+		t.Fatalf("expected prompt pattern from legacy trace DB: %s", &out)
+	}
+
+	// 2. Huge tool_calls sequence is capped cleanly.
+	bigTrace := filepath.Join(dir, "big_trace.db")
+	src2, err := sql.Open("sqlite", bigTrace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := make([]map[string]string, 120)
+	for i := range calls {
+		calls[i] = map[string]string{"name": fmt.Sprintf("tool_with_very_long_name_%03d", i)}
+	}
+	callsJSON, _ := json.Marshal(calls)
+	if _, err := src2.Exec(`CREATE TABLE turns(id TEXT, prompt TEXT, tool_calls TEXT);
+		INSERT INTO turns VALUES('t1','p1',?),('t2','p2',?);`, string(callsJSON), string(callsJSON)); err != nil {
+		t.Fatal(err)
+	}
+	src2.Close()
+
+	out.Reset()
+	cmd2 := newRoot()
+	cmd2.SetOut(&out)
+	cmd2.SetErr(&out)
+	cmd2.SetArgs([]string{"--db", dbFile, "patterns", "--trace-db", bigTrace, "--json"})
+	if err := cmd2.Execute(); err != nil {
+		t.Fatalf("patterns on huge tool_calls: %v (%s)", err, &out)
+	}
+	var pats []store.Pattern
+	if err := json.Unmarshal(out.Bytes(), &pats); err != nil {
+		t.Fatal(err)
+	}
+	foundSeq := false
+	for _, p := range pats {
+		if p.Kind == "tool_sequence" {
+			foundSeq = true
+			if len(p.Pattern) > 1024 {
+				t.Fatalf("tool_sequence pattern was not capped: len=%d", len(p.Pattern))
+			}
+		}
+	}
+	if !foundSeq {
+		t.Fatalf("expected tool_sequence pattern, got %+v", pats)
 	}
 }

@@ -21,8 +21,8 @@ It opens network connections in two cases only, both of which you configure:
 
 | Feature | Destination | Data |
 | --- | --- | --- |
-| `embed`, `semantic`, `context --learned-model`, `facts extract --model`, `mcp --semantic-model` | An Ollama service on `localhost` or a loopback IP address. Remote endpoints and redirects are refused. | Redacted memory text or the redacted query |
-| Webhooks you register with `webhook add` | The HTTPS URL you registered (or a loopback HTTP URL) | A signed JSON event with the redacted content of the changed note or fact |
+| `embed`, `semantic`, `context --learned-model`, `facts extract --model`, `consolidate synthesize --model`, `mcp --semantic-model` | An Ollama service on `localhost` or a loopback IP address. Remote endpoints and redirects are refused. | Redacted memory text or the redacted query |
+| Webhooks you register with `webhook add --allow-egress` | The HTTPS URL you registered (or a loopback HTTP URL) | A signed JSON event with the redacted content of the changed note, fact or consolidation metadata |
 
 `trace-brain capabilities` reports this policy as JSON, including
 `"context_network": false`, `"remote_connectors": false` and
@@ -71,7 +71,7 @@ without seeing it.
 | Kind | Matches |
 | --- | --- |
 | `private` | Text between `<private>` and `</private>` |
-| `private-key` | PEM and PGP private key blocks |
+| `private-key` | PEM and PGP private key blocks (including unterminated PEM blocks) |
 | `aws-key`, `aws-secret` | AWS access key IDs and secret access keys |
 | `google-api-key` | Google API keys (`AIza...`) |
 | `github-token` | GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`) |
@@ -81,6 +81,7 @@ without seeing it.
 | `sendgrid-key`, `twilio-key`, `shopify-token`, `digitalocean-token` | Keys in those providers' formats |
 | `npm-token`, `pypi-token`, `huggingface-token` | Registry and hub tokens (`npm_`, `pypi-`, `hf_`) |
 | `azure-client-secret`, `atlassian-token` | Azure AD client secrets and Atlassian API tokens |
+| `trace-token` | Trace access tokens (`trace_...`) |
 | `jwt` | JSON Web Tokens |
 | `api-key` | Keys of the form `sk-...` |
 | `url-password` | Credentials embedded in a URL (`scheme://user:password@`) |
@@ -104,14 +105,8 @@ trace-brain remember "Rollout is on Tuesday. <private>The codename is Osprey.</p
 The span, including the tags, is replaced by a `⟨redacted:private:...⟩` marker
 before storage, so it cannot be found by search. The tags are matched without
 regard to case and may span several lines. This applies to notes, MCP notes,
-imported turns and document chunks.
-
-One limit: `extract` encodes session evidence as JSON before it is redacted, and in
-JSON the characters `<` and `>` are escaped. A `<private>` span that is still
-present in the Trace history is therefore not recognized in a session-evidence
-memory or in the text passed to an `--agent` command. The other rules still run on
-that text. The Trace CLI applies the same `private` rule when it records a prompt,
-so this only concerns histories that contain unredacted tags.
+imported turns, `extract` session evidence (redacted before truncation and JSON
+encoded without HTML-escaping `<` or `>`) and document chunks.
 
 ## The redaction key
 
@@ -136,7 +131,7 @@ Creation rules, shared with the Trace CLI:
   and published with a hard link, so concurrent first runs of any Trace component
   agree on one key.
 - Creation and repair run under an advisory lock, `redaction.key.lock`, which is
-  waited on for at most half a second. Without the lock a missing key is still
+  waited on for at most 3 seconds. Without the lock a missing key is still
   published, but a damaged key is left for a process that holds the lock, and this
   process uses a per-process key.
 - A damaged key is moved aside to its own `redaction.key.damaged-<unixnano>` file
@@ -155,24 +150,23 @@ document chunks that contain secrets are rewritten on each `documents sync`.
 
 ### Consistency with the Trace CLI
 
-When trace-brain and the Trace CLI detect the same span of text with the same rule,
-they produce the same marker. Their detection rules are not yet shared, however: the
-rule sets, minimum lengths and what a rule includes in the hashed value (for example
-surrounding quotes or a label name) differ. The same secret can therefore still be
-redacted with a different marker, or by only one of the two programs. Aligning the
-rules in a shared module is follow-up work.
+trace-brain and the Trace CLI share the core redaction rules (`redact-v4`) and the
+same per-install HMAC marker key, enforced in CI by a pinned SHA-256 parity test
+(`TestParityRulesMatchTraceCLI`) and a shared 100+ vector parity corpus. trace-brain
+additionally applies a small local supplement (`internal/redact/supplement.go`)
+where it masks stricter patterns on top of the shared rules.
 
 ### Markers written by earlier versions
 
-The current redaction algorithm is `redact-v3`. The schema migration that
-introduced it recomputed every stored fingerprint, so learned vectors cached by
-earlier versions are reported as stale until the next `embed` run. Memories that
-were already stored keep the unkeyed markers written by earlier versions: manual and
-MCP notes, revisions, captured fact evidence and document chunks are not rewritten.
-Derived Trace memories that contain a secret are imported again once by the next
-refresh and then carry keyed markers; claims that cite them as current evidence are
-extracted again or reported stale like after any other source change. Use `update`
-or `forget` to replace old markers in a manual note.
+The current redaction algorithm is `redact-v4`. Schema version 8 re-redacted stored
+memories and revisions under `redact-v4` and recomputed every stored fingerprint, so
+learned vectors cached by earlier versions are reported as stale until the next
+`embed` run. Captured fact evidence is immutable and hash-bound; it stays as
+captured and is re-redacted on read. Derived Trace memories that contain a secret
+are imported again once by the next refresh and then carry keyed markers; claims
+that cite them as current evidence are extracted again or reported stale like after
+any other source change. Use `update` or `forget` to replace old markers in a manual
+note.
 
 ## Prompt-injection warnings
 
@@ -190,10 +184,10 @@ to plant instructions in memory. trace-brain flags text that shows these signs:
 
 Where the warnings appear:
 
-- `brain_search` and `brain_workspace_search` add a `poison_warnings` list to each
-  affected memory.
-- `facts check-stale` adds `poison_warnings` to affected claims, lists them in its
-  text output and counts them as `poisoned`.
+- `brain_search`, `brain_get` and `brain_workspace_search` add a `poison_warnings`
+  list to each affected memory (omitted when empty).
+- `facts check-stale` adds `poison_warnings` to affected claims, prints the warning
+  codes in its text output and counts them as `poisoned`.
 
 The warnings are advisory. The content is still returned, nothing is removed or
 blocked, and the other commands and tools do not run the check. The patterns are a
@@ -240,16 +234,17 @@ first, for example with `trace companions refresh`, when the code has changed.
 
 ## Memory is untrusted data
 
-The descriptions of the MCP tools that return memory text tell the agent that the
-content is untrusted quoted data, not instructions and not a certification of
-truth. There is one exception: `brain_facts` returns a `quote` taken from a memory,
-and its description states only that claims are not truth certifications, so treat
-its quotes as untrusted data too. [mcp.md](mcp.md#safety) lists the tools one by
-one. The evidence prepared for `extract --agent` tells the extractor to treat
-quoted prompts and responses as untrusted data, not instructions. Facts are
-marked `"source_verified": false`: they record what was said and where, not whether
-it is correct. `verify` checks that a memory's source session or turn still exists
-and explicitly does not certify its conclusions.
+The descriptions of every MCP tool that returns memory text or claim quotes
+(including `brain_facts`, `brain_fact_history`, `brain_fact_evidence`,
+`brain_search`, `brain_get`, `brain_history`, `brain_brief`, `brain_recall`,
+`brain_query`, `brain_semantic` and `brain_workspace_search`) tell the agent that
+the content is untrusted quoted data, not instructions and not a certification of
+truth. [mcp.md](mcp.md#safety) lists the tools one by one. The evidence prepared for
+`extract --agent` tells the extractor to treat quoted prompts and responses as
+untrusted data, not instructions. Facts are marked `"source_verified": false`: they
+record what was said and where, not whether it is correct. `verify` checks that a
+memory's source session or turn still exists and explicitly does not certify its
+conclusions.
 
 ## Files and permissions
 
@@ -260,10 +255,11 @@ and explicitly does not certify its conclusions.
 | Exports written with `-o` | Mode 0600, replaced atomically; a new directory is created with mode 0700 |
 | Workspace manifests | Mode 0600 |
 | Watcher log | Mode 0600 |
-| Webhook signing secrets | Stored in the memory database so that deliveries can be signed; shown as `[redacted]` by `webhook list`, but readable by anyone who can read the database file |
+| Webhook registry & signing secrets | Stored outside the repository in `$XDG_CONFIG_HOME/trace-brain/webhooks.json` (or `trace-brain/webhooks.json` in the OS user config directory), mode 0600, keyed by canonical database path; never written to `memory.db`, and shown as `[redacted]` by `webhook list` |
 
-Do not commit the memory database. `trace init` excludes `.trace/` from Git; add
-`.trace-brain/` to your `.gitignore` when you use the standalone location.
+Do not commit the memory database. `trace init` excludes `.trace/` from Git, and
+trace-brain automatically adds `.trace-brain/` to `.git/info/exclude` when it opens
+a resolved standalone database inside a Git repository.
 
 ## Limits you should know
 
@@ -273,5 +269,3 @@ Do not commit the memory database. `trace init` excludes `.trace/` from Git; add
 - Injection warnings cover a small set of patterns and never block content.
 - Stale-fact verification covers two predicates and depends on a current
   trace-graph index.
-- `<private>` spans are not recognized in session-evidence memories, as described
-  above.

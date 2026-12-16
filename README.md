@@ -13,7 +13,7 @@ the command line.
 trace-brain is a companion of the [`trace` CLI](https://github.com/UseTrace-SI/trace-cli)
 and of [`trace-graph`](https://github.com/UseTrace-SI/trace-graph), the code map. The
 three programs ship together as one bundle with one version. This documentation
-describes version 0.0.1; see the [changelog](CHANGELOG.md).
+describes version 0.0.2; see the [changelog](CHANGELOG.md).
 
 ## Why
 
@@ -53,7 +53,7 @@ relevant.
 - Optional learned embeddings and hybrid ranking through a local Ollama model.
 - Export to Markdown or JSON, and a self-contained HTML view.
 - Read-only search across several repositories' memories.
-- Signed outbound webhooks for memory and fact changes.
+- Signed outbound webhooks for memory, fact and consolidation changes.
 
 ## Install
 
@@ -66,13 +66,15 @@ The Trace installer installs the whole bundle: `trace`, its `trc` alias,
 curl -fsSL https://usetrace.si/install.sh | sh
 ```
 
-It supports macOS and Linux on amd64 and arm64, verifies the SHA-256 checksum of the
-downloaded archive, installs into `~/.local/bin`, needs no sudo and does not modify
-your shell profile. Choose a version with `--version` (or `TRACE_VERSION`) and a
-directory with `--install-dir` (or `TRACE_INSTALL_DIR`):
+The shell installer supports macOS and Linux on amd64 and arm64, and the
+PowerShell installer supports Windows on amd64 and arm64 (preview). Both verify
+the SHA-256 checksum of the downloaded archive, need no administrator rights and
+do not modify your shell profile. The shell installer uses `~/.local/bin`;
+choose another directory with `--install-dir` (or `TRACE_INSTALL_DIR`). Choose a
+version with `--version` (or `TRACE_VERSION`):
 
 ```sh
-curl -fsSL https://usetrace.si/install.sh | sh -s -- --version v0.0.1
+curl -fsSL https://usetrace.si/install.sh | sh -s -- --version v0.0.2
 ```
 
 Check the result:
@@ -98,13 +100,13 @@ A plain build reports `dev` or the Go module version. To stamp a release version
 as the bundle build does:
 
 ```sh
-go build -ldflags "-X github.com/UseTrace-SI/trace-brain/internal/cli.Version=0.0.1" \
+go build -ldflags "-X github.com/UseTrace-SI/trace-brain/internal/cli.Version=0.0.2" \
   -o trace-brain ./cmd/trace-brain
 ```
 
 Put the binary on your `PATH`, next to `trace`, so that the Trace daemon and
-`trace brain ...` can find it. macOS and Linux are supported; the code does not
-build for Windows.
+`trace brain ...` can find it. macOS and Linux are supported; Windows is a
+preview with published archives, and its full test suite runs in CI.
 
 ## Quick start
 
@@ -132,8 +134,9 @@ Running it again imports nothing new. When `trace-brain` is on the Trace daemon'
 rarely need to run `setup` yourself.
 
 trace-brain also works without Trace: `remember`, `recall` and `documents` need no
-Trace history. Run it from the repository root, or pass `--db`; the default database
-path is relative to the current directory (see [Data location](#data-location)).
+Trace history. Inside a Git repository, commands run in any subdirectory resolve
+automatically to the repository's shared database (see
+[Data location](#data-location)).
 
 ## Use it from your agent
 
@@ -252,9 +255,9 @@ are claims with evidence, not verified truth. See [docs/facts.md](docs/facts.md)
   confirm a guessed secret.
 - **`<private>` tags.** Text between `<private>` and `</private>` in a note, an
   imported turn or a document is replaced by a `private` marker.
-- **Prompt-injection warnings.** `brain_search`, `brain_workspace_search` and
-  `facts check-stale` flag text that looks like an injected instruction
-  (`poison_warnings`). The text is flagged, not removed.
+- **Prompt-injection warnings.** `brain_search`, `brain_get`,
+  `brain_workspace_search` and `facts check-stale` flag text that looks like an
+  injected instruction (`poison_warnings`). The text is flagged, not removed.
 - **Stale-fact verification.** `facts check-stale` compares `defined_in` and
   `referenced_in` claims with the trace-graph index and reports claims whose symbol
   or file is gone.
@@ -293,31 +296,37 @@ otherwise. Files written with `-o` get owner-only permissions.
 | Consolidation | `consolidate scan`, `consolidate synthesize`, `consolidate distill`, `consolidate review`, `consolidate show`, `consolidate apply`, `consolidate reject`, `consolidate undo` |
 | Workspaces | `workspace query`, `workspace create`, `workspace add`, `workspace refresh`, `workspace inspect` |
 | Output | `export`, `viz` |
-| Integration | `mcp`, `webhook add`, `webhook list`, `webhook remove`, `completion` |
+| Integration | `mcp`, `webhook add`, `webhook list`, `webhook remove`, `webhook migrate`, `completion` |
 
-Every command accepts `--db PATH` and `--help`. The complete reference is
-[docs/cli.md](docs/cli.md).
+Every command accepts `--db PATH`, `--version` and `--help`. The complete reference
+is [docs/cli.md](docs/cli.md).
 
 ## Data location
 
-| Situation | Default database |
+`--db PATH` always wins, followed by the `TRACE_BRAIN_DB` environment variable.
+Otherwise, inside a Git repository trace-brain resolves to the nearest directory up
+to the repository root that already holds a Brain or Trace database (else the
+repository root), so subdirectories share one database; outside a Git repository it
+uses the current directory:
+
+| Situation at project root | Default database |
 | --- | --- |
-| The directory contains `.trace-brain/memory.db` | `.trace-brain/memory.db` |
-| Otherwise, the directory contains `.trace/trace.db` | `.trace/brain/memory.db` |
+| `.trace-brain/memory.db` exists | `.trace-brain/memory.db` |
+| Otherwise, `.trace/brain/memory.db` or `.trace/trace.db` exists | `.trace/brain/memory.db` |
 | Otherwise | `.trace-brain/memory.db` |
 
-Paths are relative to the current directory, and `--db PATH` overrides them all.
-`trace init` already excludes `.trace/` from Git; if you use the standalone
-`.trace-brain/` directory, add it to your `.gitignore`. The redaction key lives
-outside the repository, in `~/.trace/redaction.key`. Schema, migrations, concurrency
-and limits: [docs/storage.md](docs/storage.md).
+`trace init` excludes `.trace/` from Git, and trace-brain automatically adds a
+resolved standalone `.trace-brain/` directory to `.git/info/exclude`. The redaction
+key lives outside the repository in `~/.trace/redaction.key`, and webhook
+registrations live in `$XDG_CONFIG_HOME/trace-brain/webhooks.json` (mode `0600`).
+Schema, migrations, concurrency and limits: [docs/storage.md](docs/storage.md).
 
 ## Troubleshooting
 
 | Symptom | What to do |
 | --- | --- |
-| `memory index is missing; run refresh or remember first` | Read-only commands never create a database. Run `trace-brain setup` or `remember` first, or check the working directory and `--db`. |
-| `memories: 0` although the project has history | You are probably in a subdirectory, where a new empty database was created. Run from the repository root, use `trace brain ...`, or pass `--db`. |
+| `memory index is missing; run refresh or remember first` | Read-only commands (`status`, `recall`, `get`, `context`, etc.) never create a database. Run `trace-brain setup` or `remember` first, or check `--db` / `TRACE_BRAIN_DB`. |
+| `warning: another Brain database at ...` in `doctor` | An older release created a database in a subdirectory. Read it with `trace-brain --db <path> export --format md` or search both with `workspace query --databases`. |
 | `opening Trace source: ... no such file or directory` | `setup` and `refresh` need a Trace history. Run `trace init` in the repository, or pass the path: `trace-brain setup /path/to/trace.db`. |
 | The agent finds nothing over MCP | Start the server with an absolute `--db` path and check `brain_status`. |
 | A search word finds nothing | Words match whole stemmed words. Prefixes such as `migr` and wildcards do not match. |
@@ -326,7 +335,6 @@ and limits: [docs/storage.md](docs/storage.md).
 | `documents sync` fails with `document exceeds its input byte budget` or a parse error | One oversized or unreadable file stops the whole scan. Move it out of the directory or make Git ignore it. |
 | `watcher already running` | A watcher holds the database lock. Stop it with `trace-brain stop`. |
 | `model endpoint must use localhost or a loopback IP` | Learned features only talk to a local Ollama. Use a loopback origin such as `http://127.0.0.1:11434`. |
-| `unknown flag: --version` | Use `trace-brain version`. |
 
 `trace-brain doctor` opens the database, applies pending schema migrations and
 reports which redaction key is in use.

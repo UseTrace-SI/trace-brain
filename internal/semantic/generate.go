@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 	"unicode/utf8"
 )
 
@@ -42,6 +43,11 @@ var ErrCompletionTruncated = errors.New("model completion reached its token limi
 func (o *Ollama) Generate(ctx context.Context, model, prompt string, format json.RawMessage) (string, error) {
 	if err := ValidateModel(model); err != nil {
 		return "", err
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
 	}
 	if prompt == "" || len(prompt) > MaxGeneratePromptBytes || !utf8.ValidString(prompt) {
 		return "", fmt.Errorf("completion prompt must contain 1–%d valid UTF-8 bytes", MaxGeneratePromptBytes)

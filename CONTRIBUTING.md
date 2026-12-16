@@ -25,20 +25,26 @@ go build -o trace-brain ./cmd/trace-brain
 ./trace-brain version
 ```
 
-macOS and Linux are supported. To try a build together with the Trace CLI and
+macOS and Linux are supported; Windows is a preview with published archives and
+runs the full test suite in CI. To try a build together with the Trace CLI and
 trace-graph, clone the three repositories next to one another and run
 `make companions` in `trace-cli`.
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs the following on GitHub-hosted Linux and macOS
-runners with Go 1.27.5, for pushes, pull requests and manual runs. The workflow has
-read-only access to the repository. Run the same commands before you open a pull
-request.
+CI (`.github/workflows/ci.yml`) runs the following on GitHub-hosted Linux, macOS
+and Windows runners with Go 1.27.5, for pushes, pull requests and manual runs, plus
+cross-compilation and `go vet` for Windows, macOS and Linux targets. The workflow
+has read-only access to the repository. Run the same commands before you open a
+pull request.
 
 ```sh
+# Format and module tidiness
+gofmt -l .
+go mod tidy -diff
+
 # Dependency vulnerability scan
-go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+GOTOOLCHAIN=local go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
 govulncheck ./...
 
 # Pure Go build

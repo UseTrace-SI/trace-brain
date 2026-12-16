@@ -1,12 +1,16 @@
 package ignore
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/UseTrace-SI/trace-brain/internal/platform"
 )
 
 // maxPolicyBytes is trace-cli's .traceignore size limit.
@@ -25,19 +29,22 @@ type Policy struct {
 // an error, so callers fail closed instead of ingesting excluded paths.
 func LoadPolicy(root string) (Policy, error) {
 	ignorePath := filepath.Join(root, ".traceignore")
-	if info, statErr := os.Lstat(ignorePath); statErr == nil && (!info.Mode().IsRegular() || info.Size() > maxPolicyBytes) {
-		return Policy{}, fmt.Errorf(".traceignore must be a regular file at most 64 KiB")
-	} else if statErr != nil && !os.IsNotExist(statErr) {
-		return Policy{}, statErr
-	}
-	f, err := os.Open(ignorePath)
-	if os.IsNotExist(err) {
+	f, err := platform.OpenRegularNoFollow(ignorePath)
+	if errors.Is(err, os.ErrNotExist) {
 		return Policy{}, nil
 	}
 	if err != nil {
+		if errors.Is(err, platform.ErrNotRegularFile) {
+			return Policy{}, fmt.Errorf(".traceignore must be a regular file at most 64 KiB")
+		}
 		return Policy{}, err
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return Policy{}, err
+	} else if !info.Mode().IsRegular() || info.Size() > maxPolicyBytes {
+		return Policy{}, fmt.Errorf(".traceignore must be a regular file at most 64 KiB")
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxPolicyBytes+1))
 	if err != nil {
 		return Policy{}, err
@@ -106,12 +113,49 @@ func Matcher(root string) (func(rel string) bool, error) {
 	return func(rel string) bool { return Excluded(rel) || policy.Excluded(rel) }, nil
 }
 
-// RepositoryRoot returns the nearest directory at or above dir that contains
-// .git, where trace-cli reads .traceignore, or dir itself outside a
-// repository.
+// IsGitRepository reports whether dir is a trusted Git worktree root: .git
+// must be either a directory containing a regular HEAD file, or a regular file
+// beginning with "gitdir: ". On Unix, world-writable sticky directories and
+// directories or .git markers owned by a different user ID are refused.
+func IsGitRepository(dir string) bool {
+	gitPath := filepath.Join(dir, ".git")
+	if !platform.IsTrustedGitRoot(dir, gitPath) {
+		return false
+	}
+	info, err := os.Lstat(gitPath)
+	if err != nil {
+		return false
+	}
+	if info.IsDir() {
+		headInfo, err := os.Lstat(filepath.Join(gitPath, "HEAD"))
+		return err == nil && headInfo.Mode().IsRegular()
+	}
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := platform.OpenRegularNoFollow(gitPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 4096))
+	if err != nil {
+		return false
+	}
+	if !bytes.HasPrefix(data, []byte("gitdir: ")) {
+		return false
+	}
+	firstLine, _, _ := strings.Cut(string(data[len("gitdir: "):]), "\n")
+	target := strings.TrimSpace(firstLine)
+	return target != "" && !strings.ContainsRune(target, 0)
+}
+
+// RepositoryRoot returns the nearest directory at or above dir that is a valid
+// Git worktree root, where trace-cli reads .traceignore, or dir itself outside
+// a repository.
 func RepositoryRoot(dir string) string {
 	for d := dir; ; {
-		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+		if IsGitRepository(d) {
 			return d
 		}
 		parent := filepath.Dir(d)

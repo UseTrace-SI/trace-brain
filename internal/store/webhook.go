@@ -9,9 +9,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -44,57 +47,84 @@ func newWebhookID() string {
 
 func isLoopbackHost(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+	if h == "localhost" {
 		return true
 	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
+	addr, err := netip.ParseAddr(h)
+	if err != nil || addr.Zone() != "" || addr.Is4In6() {
+		return false
+	}
+	return addr.IsLoopback()
 }
 
-var blockedWebhookCIDRs = func() []*net.IPNet {
+var blockedWebhookPrefixes = func() []netip.Prefix {
 	cidrs := []string{
-		"0.0.0.0/8",      // "this" network (RFC 1122)
-		"100.64.0.0/10",  // shared address space / CGNAT (RFC 6598)
-		"198.18.0.0/15",  // benchmark testing (RFC 2544)
-		"240.0.0.0/4",    // reserved / broadcast (RFC 1112)
-		"64:ff9b::/96",   // NAT64 well-known prefix (RFC 6052)
-		"64:ff9b:1::/48", // NAT64 local-use prefix (RFC 8215)
+		"0.0.0.0/8",       // "this" network (RFC 1122 / 6890)
+		"100.64.0.0/10",   // shared address space / CGNAT (RFC 6598)
+		"192.0.0.0/24",    // IETF protocol assignments (RFC 6890)
+		"192.0.2.0/24",    // TEST-NET-1 documentation (RFC 5737)
+		"192.88.99.0/24",  // 6to4 relay anycast (RFC 7526 / 6890)
+		"198.18.0.0/15",   // benchmark testing (RFC 2544 / 6890)
+		"198.51.100.0/24", // TEST-NET-2 documentation (RFC 5737)
+		"203.0.113.0/24",  // TEST-NET-3 documentation (RFC 5737)
+		"240.0.0.0/4",     // reserved / broadcast (RFC 1112 / 6890)
+		"::/96",           // deprecated IPv4-compatible IPv6 (RFC 4291)
+		"::ffff:0:0/96",   // IPv4-mapped IPv6 (RFC 4291)
+		"64:ff9b::/96",    // NAT64 well-known prefix (RFC 6052)
+		"64:ff9b:1::/48",  // NAT64 local-use prefix (RFC 8215)
+		"100::/64",        // discard-only address block (RFC 6666 / 6890)
+		"2001::/32",       // Teredo tunneling (RFC 4380 / 6890)
+		"2001:2::/48",     // benchmarking (RFC 5180 / 6890)
+		"2001:db8::/32",   // documentation (RFC 3849 / 6890)
+		"2002::/16",       // 6to4 (RFC 3056 / 6890)
+		"fec0::/10",       // deprecated site-local IPv6 (RFC 3879)
 	}
-	out := make([]*net.IPNet, 0, len(cidrs))
+	out := make([]netip.Prefix, 0, len(cidrs))
 	for _, raw := range cidrs {
-		_, ipNet, err := net.ParseCIDR(raw)
-		if err != nil {
-			panic(err)
-		}
-		out = append(out, ipNet)
+		out = append(out, netip.MustParsePrefix(raw))
 	}
 	return out
 }()
+
+func isBlockedWebhookAddr(addr netip.Addr, allowLoopback bool) bool {
+	if !addr.IsValid() || addr.Zone() != "" || addr.Is4In6() {
+		return true
+	}
+	if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return true
+	}
+	if addr.IsLoopback() {
+		return !allowLoopback
+	}
+	if addr.IsPrivate() {
+		return true
+	}
+	for _, blocked := range blockedWebhookPrefixes {
+		if blocked.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
 
 func isBlockedWebhookIP(ip net.IP, allowLoopback bool) bool {
 	if ip == nil {
 		return true
 	}
-	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return true
-	}
-	if ip.IsLoopback() {
-		return !allowLoopback
-	}
-	if ip.IsPrivate() {
-		return true
-	}
-	// Normalize IPv4-mapped IPv6 addresses before CIDR matching.
-	candidate := ip
 	if v4 := ip.To4(); v4 != nil {
-		candidate = v4
+		ip = v4
 	}
-	for _, blocked := range blockedWebhookCIDRs {
-		if blocked.Contains(candidate) {
-			return true
-		}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
 	}
-	return false
+	return isBlockedWebhookAddr(addr, allowLoopback)
+}
+
+// ValidateWebhookURL checks that rawURL is a valid https (or loopback http)
+// webhook target without embedded credentials or blocked IP literals.
+func ValidateWebhookURL(rawURL string) (string, error) {
+	return validateWebhookURL(rawURL)
 }
 
 func validateWebhookURL(rawURL string) (string, error) {
@@ -106,11 +136,15 @@ func validateWebhookURL(rawURL string) (string, error) {
 		return "", fmt.Errorf("webhook URL must not include embedded credentials")
 	}
 	scheme := strings.ToLower(u.Scheme)
-	loopback := isLoopbackHost(u.Hostname())
+	host := u.Hostname()
+	if strings.Contains(host, "%") {
+		return "", fmt.Errorf("webhook URL host is not permitted")
+	}
+	loopback := isLoopbackHost(host)
 	if scheme != "https" && !(scheme == "http" && loopback) {
 		return "", fmt.Errorf("webhook URL must use https (or loopback http)")
 	}
-	if ip := net.ParseIP(u.Hostname()); ip != nil && isBlockedWebhookIP(ip, loopback) {
+	if addr, err := netip.ParseAddr(host); err == nil && isBlockedWebhookAddr(addr, loopback) {
 		return "", fmt.Errorf("webhook URL host is not permitted")
 	}
 	return u.String(), nil
@@ -176,19 +210,30 @@ func readWebhookConfig() (webhookConfig, string, error) {
 	if err != nil {
 		return config, "", err
 	}
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
+	f, err := platform.OpenRegularNoFollow(path)
+	if errors.Is(err, os.ErrNotExist) {
 		return config, path, nil
 	}
+	if err != nil {
+		if errors.Is(err, platform.ErrNotRegularFile) {
+			return config, path, fmt.Errorf("%s must be a regular file of at most 1 MiB", path)
+		}
+		return config, path, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return config, path, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxWebhookConfigBytes {
 		return config, path, fmt.Errorf("%s must be a regular file of at most 1 MiB", path)
 	}
-	data, err := os.ReadFile(path)
+	data, err := io.ReadAll(io.LimitReader(f, maxWebhookConfigBytes+1))
 	if err != nil {
 		return config, path, err
+	}
+	if len(data) > maxWebhookConfigBytes {
+		return config, path, fmt.Errorf("%s must be a regular file of at most 1 MiB", path)
 	}
 	var stored struct {
 		Version   int                        `json:"version"`
@@ -503,7 +548,12 @@ func redactPayload(value any) any {
 	}
 }
 
-func webhookHTTPClient(allowLoopback bool, timeout time.Duration) *http.Client {
+// lookupWebhookAddrs resolves host to IP addresses; tests may replace it.
+var lookupWebhookAddrs = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+func webhookHTTPClient(requireLoopback, allowLoopback bool, timeout time.Duration) *http.Client {
 	dialer := &net.Dialer{Timeout: min(timeout, 500*time.Millisecond)}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -511,18 +561,28 @@ func webhookHTTPClient(allowLoopback bool, timeout time.Duration) *http.Client {
 			if err != nil {
 				return nil, err
 			}
-			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-			if err != nil || len(ips) == 0 {
+			addrs, err := lookupWebhookAddrs(ctx, host)
+			if err != nil || len(addrs) == 0 {
 				return nil, fmt.Errorf("resolving webhook host failed")
 			}
-			for _, ipAddr := range ips {
-				if isBlockedWebhookIP(ipAddr.IP, allowLoopback) {
+			// Dual-stack resolvers answer plain v4 hosts with IPv4-mapped
+			// IPv6 (::ffff:a.b.c.d). Normalize to the native v4 address so
+			// the policy checks and the dial itself evaluate the real
+			// target (same To4() normalization as isBlockedWebhookIP).
+			for i, ipAddr := range addrs {
+				addrs[i] = ipAddr.Unmap()
+			}
+			for _, ipAddr := range addrs {
+				if isBlockedWebhookAddr(ipAddr, allowLoopback) {
 					return nil, fmt.Errorf("webhook target IP blocked")
+				}
+				if requireLoopback && !ipAddr.IsLoopback() {
+					return nil, fmt.Errorf("plaintext http webhook must resolve to loopback")
 				}
 			}
 			var lastErr error
-			for _, ipAddr := range ips {
-				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+			for _, ipAddr := range addrs {
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.String(), port))
 				if err == nil {
 					return conn, nil
 				}
@@ -548,6 +608,9 @@ func webhookHTTPClient(allowLoopback bool, timeout time.Duration) *http.Client {
 // Delivery is best-effort and bounded so brain writes never stall past tool
 // deadlines.
 func DispatchEvent(ctx context.Context, db *sql.DB, event string, payload map[string]any) {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
 	hooks := attachedWebhooks(db)
 	if len(hooks) == 0 {
 		return
@@ -591,7 +654,7 @@ func DispatchEvent(ctx context.Context, db *sql.DB, event string, payload map[st
 	dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), totalBudget)
 	defer dispatchCancel()
 	for _, hook := range hooks {
-		if dispatchCtx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) || dispatchCtx.Err() != nil {
 			return
 		}
 		cleanURL, err := validateWebhookURL(hook.URL)
@@ -603,6 +666,7 @@ func DispatchEvent(ctx context.Context, db *sql.DB, event string, payload map[st
 			continue
 		}
 		allowLoopback := isLoopbackHost(parsed.Hostname())
+		requireLoopback := strings.EqualFold(parsed.Scheme, "http")
 
 		mac := hmac.New(sha256.New, []byte(hook.Secret))
 		mac.Write(body)
@@ -616,7 +680,7 @@ func DispatchEvent(ctx context.Context, db *sql.DB, event string, payload map[st
 			req.Header.Set("X-Trace-Signature", signature)
 			req.Header.Set("X-Hub-Signature-256", signature)
 			req.Header.Set("X-Signature", signature)
-			client := webhookHTTPClient(allowLoopback, perHookTimeout)
+			client := webhookHTTPClient(requireLoopback, allowLoopback, perHookTimeout)
 			resp, err := client.Do(req)
 			if resp != nil {
 				resp.Body.Close()

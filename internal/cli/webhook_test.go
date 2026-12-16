@@ -161,3 +161,29 @@ func TestWebhookAddSupportsSecretEnvAndSecretStdin(t *testing.T) {
 		t.Fatalf("stored secrets did not match env/stdin inputs: %+v", hooks)
 	}
 }
+
+func TestWebhookAddAndMigrateDoNotCreateEmptyDatabaseOnInvalidOrMissingInput(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TRACE_HOME", t.TempDir())
+	missing := filepath.Join(t.TempDir(), "sub", "memory.db")
+	for _, args := range [][]string{
+		{"webhook", "add", "http://example.com/hook", "--secret", "s", "--allow-egress"},
+		{"webhook", "add", "https://169.254.169.254/latest", "--secret", "s", "--allow-egress"},
+		{"webhook", "migrate", "--allow-egress"},
+	} {
+		var out bytes.Buffer
+		cmd := newRoot()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"--db", missing}, args...))
+		if err := cmd.Execute(); err == nil {
+			t.Fatalf("%v succeeded unexpectedly", args)
+		}
+		if _, err := os.Stat(missing); !os.IsNotExist(err) {
+			t.Fatalf("%v created empty database %s", args, missing)
+		}
+		if _, err := os.Stat(filepath.Dir(missing)); !os.IsNotExist(err) {
+			t.Fatalf("%v created empty database directory", args)
+		}
+	}
+}

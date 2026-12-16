@@ -193,13 +193,16 @@ func contextCmd(factory modelFactory) *cobra.Command {
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(out)
 		}
 		if semantic && strings.TrimSpace(query) != "" {
+			const maxLegacySemanticScan = 10000
 			q := `SELECT m.id,m.scope,COALESCE(m.source,''),COALESCE(m.session_id,''),COALESCE(m.turn_id,''),m.created_at,e.vector
-				FROM memories m LEFT JOIN embeddings e ON e.memory_id=m.id WHERE 1=1`
+				FROM memories m JOIN embeddings e ON e.memory_id=m.id WHERE 1=1`
 			var args []any
 			if source != "" {
 				q += ` AND (m.scope='global' OR m.source IN ('manual','mcp') OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))`
 				args = append(args, source)
 			}
+			q += ` ORDER BY m.created_at DESC, m.id LIMIT ?`
+			args = append(args, maxLegacySemanticScan)
 			rows, err := db.QueryContext(cmd.Context(), q, args...)
 			if err != nil {
 				return err

@@ -55,6 +55,10 @@ func renderVisualization(ctx context.Context, db *sql.DB, path string) (bool, er
 		f.Close()
 		return false, err
 	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return false, err
+	}
 	if err := f.Close(); err != nil {
 		return false, err
 	}

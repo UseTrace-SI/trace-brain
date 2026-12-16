@@ -40,7 +40,7 @@ func watchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			log, err := os.OpenFile(dbPath+".watch.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+			log, err := platform.OpenAppendNoFollow(dbPath+".watch.log", 0600)
 			if err != nil {
 				return err
 			}
@@ -75,7 +75,7 @@ func runWatcher(parent context.Context, path string, interval time.Duration, ext
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(path+".watch.lock", os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := platform.OpenLockFile(path + ".watch.lock")
 	if err != nil {
 		return err
 	}

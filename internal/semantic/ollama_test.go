@@ -101,7 +101,13 @@ func TestRegressionOllamaRejectsEndpointWithEmptyQueryAndUsesCanonicalOrigin(t *
 			t.Fatalf("accepted %s", endpoint)
 		}
 	}
-	for endpoint, want := range map[string]string{"http://127.0.0.1:11434/": "http://127.0.0.1:11434", "http://[::1]:11434": "http://[::1]:11434", "http://localhost:11434#": "http://localhost:11434"} {
+	for endpoint, want := range map[string]string{
+		"http://127.0.0.1:11434/": "http://127.0.0.1:11434",
+		"http://[::1]:11434":      "http://[::1]:11434",
+		"http://localhost:11434#": "http://localhost:11434",
+		"HTTP://LOCALHOST:11434/": "http://LOCALHOST:11434",
+		"HTTPS://127.0.0.1:11434": "https://127.0.0.1:11434",
+	} {
 		provider, err := NewOllama(endpoint)
 		if err != nil {
 			t.Fatalf("%s: %v", endpoint, err)

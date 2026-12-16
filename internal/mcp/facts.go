@@ -28,6 +28,25 @@ type factQueryOutput struct {
 	EvidenceCheck string            `json:"evidence_check"`
 }
 
+func redactFact(f *store.Fact) {
+	f.ID = redactText(f.ID)
+	f.Scope = redactText(f.Scope)
+	f.Subject = redactText(f.Subject)
+	f.Predicate = redactText(f.Predicate)
+	f.Object = redactText(f.Object)
+	f.EvidenceID = redactText(f.EvidenceID)
+	f.Extractor = redactText(f.Extractor)
+	f.ExtractorVersion = redactText(f.ExtractorVersion)
+	f.Quote = redactText(f.Quote)
+	f.EvidenceSource = redactText(f.EvidenceSource)
+	f.EvidenceSessionID = redactText(f.EvidenceSessionID)
+	f.EvidenceTurnID = redactText(f.EvidenceTurnID)
+	if f.SupersededBy != nil {
+		f.SupersededBy.FactID = redactText(f.SupersededBy.FactID)
+		f.SupersededBy.EvidenceID = redactText(f.SupersededBy.EvidenceID)
+	}
+}
+
 func (s *Server) facts(ctx context.Context, _ *mcp.CallToolRequest, input factQueryInput) (res *mcp.CallToolResult, out factQueryOutput, err error) {
 	ctx, finish := withToolDeadline(ctx, "brain_facts")
 	defer func() { err = finish(err) }()
@@ -50,8 +69,7 @@ func (s *Server) facts(ctx context.Context, _ *mcp.CallToolRequest, input factQu
 	}
 	result, err := store.QueryFacts(ctx, s.DB, store.FactQuery{Scope: input.Scope, Subject: input.Subject, Predicate: input.Predicate, Object: input.Object, At: at, KnownAt: known, Limit: input.Limit, IncludeStale: input.IncludeStale, EvidenceMode: input.EvidenceMode})
 	for i := range result.Facts {
-		f := &result.Facts[i]
-		f.Subject, f.Object, f.Quote = redactText(f.Subject), redactText(f.Object), redactText(f.Quote)
+		redactFact(&result.Facts[i])
 	}
 	return nil, factQueryOutput{Result: result, At: at, KnownAt: known, EvidenceCheck: store.FactEvidenceCheck(result.EvidenceMode)}, err
 }
@@ -127,10 +145,9 @@ func (s *Server) factHistory(ctx context.Context, _ *mcp.CallToolRequest, input 
 		return nil, factHistoryOutput{}, err
 	}
 	for i := range result.Facts {
-		f := &result.Facts[i]
-		f.Subject, f.Object, f.Quote = redactText(f.Subject), redactText(f.Object), redactText(f.Quote)
+		redactFact(&result.Facts[i])
 	}
-	out = factHistoryOutput{Result: result, KnownAt: known, Scope: input.Scope, EvidenceCheck: "current_memory_hash_or_quote"}
+	out = factHistoryOutput{Result: result, KnownAt: known, Scope: redactText(input.Scope), EvidenceCheck: "current_memory_hash_or_quote"}
 	for {
 		encoded, err := json.Marshal(out)
 		if err != nil {

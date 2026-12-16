@@ -234,12 +234,13 @@ ON CONFLICT(source_db,source,entity_kind,entity_id) DO UPDATE SET fingerprint=ex
 				rows.Close()
 				return err
 			}
-			// Redact prompt and reasoning before assembling so <private> blocks
-			// or secrets are masked before BoundImportedContent truncates large turns.
-			promptText := red.Text(prompt.String)
-			content := fmt.Sprintf("Turn %s (session %s, seq %d): %s", red.Text(tid), red.Text(sid), seq, promptText)
+			// BoundImportedContent handles <private> spans, PEM private keys,
+			// and boundary-collapse fallback across the 512 KiB window and
+			// redacts the bounded content once, avoiding double redaction of
+			// huge unbounded turns here.
+			content := fmt.Sprintf("Turn %s (session %s, seq %d): %s", red.Text(tid), red.Text(sid), seq, prompt.String)
 			if reasoning.String != "" {
-				content += " | reasoning: " + red.Text(reasoning.String)
+				content += " | reasoning: " + reasoning.String
 			}
 			changed, err := save("turns", tid, sid, tid, content)
 			if err != nil {

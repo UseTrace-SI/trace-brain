@@ -24,14 +24,19 @@ for the authoritative flag list of the binary you have installed.
 trace-brain [--db PATH] <command> [flags]
 ```
 
-- `--db PATH` selects the memory database and works with every command. The default
-  is `.trace-brain/memory.db`; when that file does not exist and `.trace/trace.db`
-  does, the default is `.trace/brain/memory.db`. Both are relative to the current
-  directory. See [storage.md](storage.md).
+- `--db PATH` selects the memory database and works with every command. Without
+  `--db`, `TRACE_BRAIN_DB` sets the path. Otherwise, inside a Git repository
+  trace-brain resolves to the nearest directory up to the repository root holding
+  `.trace-brain/memory.db`, `.trace/brain/memory.db` or `.trace/trace.db`, else the
+  repository root; outside a Git repository it uses the current directory. At that
+  root, `.trace-brain/memory.db` is used when it exists, else
+  `.trace/brain/memory.db` when Trace manages the repository, else
+  `.trace-brain/memory.db`. See [storage.md](storage.md).
 - A failed command exits with status 1 and prints the error and the command usage
   on standard error. Successful commands exit with status 0.
-- Commands that only read (`get`, `history`, `verify`, `export`, `semantic`,
-  `documents list`, `context`, `workspace query`, the fact reads,
+- Commands that only read (`status`, `overview`, `dash`, `recall`, `query`, `brief`,
+  `viz`, `get`, `history`, `verify`, `export`, `semantic`, `documents list`,
+  `context`, `workspace query`, `workspace inspect`, the fact reads,
   `consolidate review` and `consolidate show`) never create a database. Without
   one, most of them fail with `memory index is missing; run
   refresh or remember first`; `context` and `facts review` report the status
@@ -40,14 +45,15 @@ trace-brain [--db PATH] <command> [flags]
 - Times are RFC3339 on the command line (`2026-01-01T00:00:00Z`) and Unix
   milliseconds in JSON output.
 - All stored and printed text is redacted. See [privacy.md](privacy.md).
-- There is no `--version` flag; use `trace-brain version`.
+- `trace-brain --version` and `trace-brain version` print `trace-brain <version>`
+  (`version --json` prints build metadata as JSON).
 
 ## Health and information
 
 | Command | Output |
 | --- | --- |
-| `version` | `trace-brain <version>`. The bundle build sets the version; other builds print the Go module version or `dev`. |
-| `doctor` | Opens the database, creating it or applying pending schema migrations, and prints `trace-brain doctor: ok` followed by the redaction key in use. |
+| `version [--json]` | `trace-brain <version>` (or JSON build metadata with `--json`). `--version` prints the same text line. The bundle build sets the version; other builds print the Go module version or `dev`. |
+| `doctor` | Opens the database, creating it or applying pending schema migrations, and prints `trace-brain doctor: ok`, the resolved database path, any legacy DB webhooks or stray subdirectory databases, Git exclusion status and the redaction key in use. |
 | `status` | `memories: N` |
 | `overview` | A two-line summary with the memory count. |
 | `dash` | The memory count and the 10 most recent memories. |
@@ -319,7 +325,7 @@ The evidence ID is shortened in this example; the command prints it in full.
 | `facts extract [--limit N] [--json]` | Run the offline rule extractor (limit 1-10000, default 1000) |
 | `facts extract --model MODEL [--endpoint ORIGIN] [--limit N] [--json]` | Opt-in extraction with a local Ollama model (limit 1-100, default 20) |
 | `facts review --query TEXT --as-of TIME [--valid-at TIME] [--trace-db FILE]` | Read up to eight matching project claims as of a cutoff, as JSON |
-| `facts check-stale [--graph-db PATH] [--limit N] [--json]` | Compare code-related claims with the trace-graph index (limit 1-100, default 100) |
+| `facts check-stale [--graph-db PATH] [--repo DIR] [--limit N] [--json]` | Compare code-related claims with the trace-graph index (limit 1-100, default 100) |
 
 ```sh
 trace-brain facts assert payments uses stripe --evidence mem-f279f22387a8a2d7b1c8da256d69795a --exclusive
@@ -413,9 +419,10 @@ See [webhooks.md](webhooks.md).
 
 | Command | Meaning |
 | --- | --- |
-| `webhook add <url> (--secret-env VAR \| --secret-stdin \| --secret SECRET)` | Register a signed webhook; a signing secret is required |
-| `webhook list` | List registered webhooks; secrets are shown as `[redacted]` |
-| `webhook remove <id-or-url>` | Remove a webhook |
+| `webhook add <url> --allow-egress (--secret-env VAR \| --secret-stdin \| --secret SECRET)` | Register a signed webhook in the user registry (`--allow-egress` and a signing secret are required) |
+| `webhook list` | List registered webhooks (and any inactive pre-0.0.1 legacy database rows); secrets are shown as `[redacted]` |
+| `webhook remove <id-or-url>` | Remove a webhook from the user registry (or legacy database rows) |
+| `webhook migrate --allow-egress` | Move pre-0.0.1 legacy webhooks stored in the database into the user registry |
 
 ## MCP server
 

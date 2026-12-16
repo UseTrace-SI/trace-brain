@@ -158,6 +158,7 @@ func claimSelect(schema claimSchema, where string) string {
 
 type claimRow struct {
 	fact       Fact
+	rawID      string
 	retracted  sql.NullInt64
 	content    sql.NullString
 	captured   sql.NullString
@@ -177,6 +178,7 @@ func scanClaim(rows *sql.Rows) (claimRow, error) {
 	if err != nil {
 		return row, err
 	}
+	row.rawID = f.ID
 	if effectiveEnd.Valid {
 		value := effectiveEnd.Int64
 		f.ValidTo = &value
@@ -185,6 +187,21 @@ func scanClaim(rows *sql.Rows) (claimRow, error) {
 	if extractor.Valid {
 		f.Origin, f.Extractor, f.ExtractorVersion, f.Quote = OriginExtracted, extractor.String, version.String, quote.String
 	}
+	// Re-redact every text field centrally on read so legacy or externally
+	// written claim rows cannot surface unredacted secrets through any reader.
+	r := redact.Redactor{}
+	f.ID = r.Text(f.ID)
+	f.Scope = r.Text(f.Scope)
+	f.Subject = r.Text(f.Subject)
+	f.Predicate = r.Text(f.Predicate)
+	f.Object = r.Text(f.Object)
+	f.EvidenceID = r.Text(f.EvidenceID)
+	f.Extractor = r.Text(f.Extractor)
+	f.ExtractorVersion = r.Text(f.ExtractorVersion)
+	f.Quote = r.Text(f.Quote)
+	f.EvidenceSource = r.Text(f.EvidenceSource)
+	f.EvidenceSessionID = r.Text(f.EvidenceSessionID)
+	f.EvidenceTurnID = r.Text(f.EvidenceTurnID)
 	if !row.closedAt.Valid || (assertedEnd.Valid && assertedEnd.Int64 <= row.closedAt.Int64) {
 		row.closedAt = sql.NullInt64{}
 	}
@@ -212,6 +229,7 @@ func (row *claimRow) evaluate(knownAt int64) {
 // attachSupersessions names the claim behind each derived closure, preferring
 // a new value of the same predicate over an explicit negation at that instant.
 func attachSupersessions(ctx context.Context, db queryer, rows []claimRow, knownAt int64) error {
+	r := redact.Redactor{}
 	for i := range rows {
 		if !rows[i].closedAt.Valid {
 			continue
@@ -224,12 +242,14 @@ func attachSupersessions(ctx context.Context, db queryer, rows []claimRow, known
   WHERE f.id=@id AND y.object<>f.object AND (f.is_exclusive=1 OR y.is_exclusive=1)`+visible+`
  UNION ALL
  SELECT 1,y.id,y.evidence_id,y.valid_from,y.recorded_at FROM facts f JOIN facts y ON y.scope=f.scope AND y.subject=f.subject AND y.predicate=`+negationSQL("f.predicate")+` AND y.object=f.object
-  WHERE f.id=@id`+visible+`) ORDER BY preference,recorded_at,id LIMIT 1`, sql.Named("id", f.ID), sql.Named("closed", rows[i].closedAt.Int64), sql.Named("known", knownAt)).
+  WHERE f.id=@id`+visible+`) ORDER BY preference,recorded_at,id LIMIT 1`, sql.Named("id", rows[i].rawID), sql.Named("closed", rows[i].closedAt.Int64), sql.Named("known", knownAt)).
 			Scan(&s.FactID, &s.EvidenceID, &s.At, &s.RecordedAt)
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
 		if err == nil {
+			s.FactID = r.Text(s.FactID)
+			s.EvidenceID = r.Text(s.EvidenceID)
 			f.SupersededBy = &s
 		}
 	}

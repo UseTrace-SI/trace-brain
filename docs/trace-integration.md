@@ -112,8 +112,9 @@ trace brain remember "Use bounded authentication requests"
 trace brain recall authentication
 ```
 
-This avoids the most common mistake with the standalone command, which is to run it
-in a subdirectory and get a new, empty database there.
+Both `trace brain ...` and standalone `trace-brain` resolve to the repository
+root inside a Git repository, so running from a subdirectory shares the same
+database.
 
 ## The local protocol
 

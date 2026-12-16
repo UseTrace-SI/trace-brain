@@ -41,5 +41,3 @@ func consolidateDistillCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print machine-readable JSON")
 	return cmd
 }
-
-// synthesisSchema constrains the model to a note and the evidence IDs it used.

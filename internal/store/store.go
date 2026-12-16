@@ -61,6 +61,7 @@ func Open(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	cacheUpdatedAt(db, true)
 	return db, nil
 }
 
@@ -70,6 +71,7 @@ func Close(db *sql.DB) error {
 		return nil
 	}
 	DetachWebhooks(db)
+	forgetUpdatedAt(db)
 	return db.Close()
 }
 
@@ -114,6 +116,9 @@ func CheckReadableSchema(ctx context.Context, db *sql.DB) error {
 	if version > SchemaVersion {
 		return fmt.Errorf("%w (schema %d, supported %d)", ErrNewerSchema, version, SchemaVersion)
 	}
+	if version >= 6 {
+		cacheUpdatedAt(db, true)
+	}
 	return nil
 }
 
@@ -122,6 +127,7 @@ func CheckReadableSchema(ctx context.Context, db *sql.DB) error {
 // prune revisions. Concurrent openers serialize on the IMMEDIATE transaction
 // and re-read the version inside it, so each step runs exactly once.
 func migrate(db *sql.DB) error {
+	forgetUpdatedAt(db)
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("reading schema version: %w", err)

@@ -3,12 +3,17 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
@@ -18,6 +23,61 @@ import (
 )
 
 const maxWorkspaceMembers = 16
+
+var validWorkspaceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+
+var workspaceManifestMu sync.Mutex
+
+func isValidWorkspaceName(name string) bool {
+	if !validWorkspaceName.MatchString(name) {
+		return false
+	}
+	base, _, _ := strings.Cut(strings.ToUpper(name), ".")
+	switch base {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return false
+	}
+	return true
+}
+
+func withWorkspaceManifestLock(path string, fn func() error) error {
+	workspaceManifestMu.Lock()
+	defer workspaceManifestMu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lockFile, err := platform.OpenLockFile(path + ".lock")
+	if err != nil {
+		return fmt.Errorf("locking workspace manifest: %w", err)
+	}
+	defer lockFile.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err = platform.TryLock(lockFile)
+		if err == nil {
+			break
+		}
+		if !platform.LockHeld(err) || time.Now().After(deadline) {
+			return fmt.Errorf("locking workspace manifest: %w", err)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	defer platform.Unlock(lockFile)
+	return fn()
+}
+
+func canonicalWorkspaceDBKey(raw string) string {
+	path, err := filepath.Abs(raw)
+	if err != nil {
+		return raw
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
+}
 
 type workspaceMemory struct {
 	Database string `json:"database"`
@@ -63,7 +123,7 @@ func workspaceCmd() *cobra.Command {
 		CreatedAt int64    `json:"created_at"`
 	}
 	manifestPath := func(name string, createDir bool) (string, error) {
-		if name == "" || strings.ContainsAny(name, "/\\") || name == "." || name == ".." {
+		if !isValidWorkspaceName(name) {
 			return "", fmt.Errorf("invalid workspace name")
 		}
 		dir := projectFile(filepath.Join(".trace-brain", "workspaces"))
@@ -79,16 +139,27 @@ func workspaceCmd() *cobra.Command {
 		if err != nil {
 			return workspaceManifest{}, "", err
 		}
-		info, err := os.Lstat(path)
+		f, err := platform.OpenRegularNoFollow(path)
+		if err != nil {
+			if errors.Is(err, platform.ErrNotRegularFile) {
+				return workspaceManifest{}, path, fmt.Errorf("workspace manifest must be a regular file of at most 1 MiB")
+			}
+			return workspaceManifest{}, path, err
+		}
+		defer f.Close()
+		info, err := f.Stat()
 		if err != nil {
 			return workspaceManifest{}, path, err
 		}
 		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
 			return workspaceManifest{}, path, fmt.Errorf("workspace manifest must be a regular file of at most 1 MiB")
 		}
-		data, err := os.ReadFile(path)
+		data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
 		if err != nil {
 			return workspaceManifest{}, path, err
+		}
+		if len(data) > 1<<20 {
+			return workspaceManifest{}, path, fmt.Errorf("workspace manifest must be a regular file of at most 1 MiB")
 		}
 		var m workspaceManifest
 		if err := json.Unmarshal(data, &m); err != nil {
@@ -142,50 +213,80 @@ func workspaceCmd() *cobra.Command {
 
 	create := &cobra.Command{Use: "create <name>", Args: cobra.ExactArgs(1), Short: "Create a named workspace manifest", RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
-		if existing, path, err := loadManifest(name); err == nil {
-			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"name": name, "created": false, "manifest": path, "members": existing.Members})
-		}
-		m := workspaceManifest{Name: name, Members: []string{}, CreatedAt: time.Now().UnixMilli()}
-		path, err := saveManifest(m)
+		path, err := manifestPath(name, false)
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"name": name, "created": true, "manifest": path})
+		var payload map[string]any
+		err = withWorkspaceManifestLock(path, func() error {
+			existing, existingPath, err := loadManifest(name)
+			if err == nil {
+				payload = map[string]any{"name": name, "created": false, "manifest": existingPath, "members": existing.Members}
+				return nil
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			m := workspaceManifest{Name: name, Members: []string{}, CreatedAt: time.Now().UnixMilli()}
+			savedPath, err := saveManifest(m)
+			if err != nil {
+				return err
+			}
+			payload = map[string]any{"name": name, "created": true, "manifest": savedPath}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(payload)
 	}}
 	root.AddCommand(create)
 
 	add := &cobra.Command{Use: "add <name> <path>", Args: cobra.ExactArgs(2), Short: "Add a member repository to a workspace", RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
+		path, err := manifestPath(name, false)
+		if err != nil {
+			return err
+		}
 		member, err := filepath.Abs(args[1])
 		if err != nil {
 			return err
 		}
-		m, _, err := loadManifest(name)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				return err
-			}
-			// auto-create
-			m = workspaceManifest{Name: name, Members: []string{}, CreatedAt: time.Now().UnixMilli()}
-		}
-		for _, existing := range m.Members {
-			if existing == member {
-				path, err := saveManifest(m)
-				if err != nil {
+		var payload map[string]any
+		err = withWorkspaceManifestLock(path, func() error {
+			m, _, err := loadManifest(name)
+			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"name": name, "member": member, "added": false, "manifest": path})
+				// auto-create
+				m = workspaceManifest{Name: name, Members: []string{}, CreatedAt: time.Now().UnixMilli()}
 			}
-		}
-		if len(m.Members) >= maxWorkspaceMembers {
-			return fmt.Errorf("workspace exceeds %d member limit", maxWorkspaceMembers)
-		}
-		m.Members = append(m.Members, member)
-		path, err := saveManifest(m)
+			for _, existing := range m.Members {
+				if existing == member {
+					savedPath, err := saveManifest(m)
+					if err != nil {
+						return err
+					}
+					payload = map[string]any{"name": name, "member": member, "added": false, "manifest": savedPath}
+					return nil
+				}
+			}
+			if len(m.Members) >= maxWorkspaceMembers {
+				return fmt.Errorf("workspace exceeds %d member limit", maxWorkspaceMembers)
+			}
+			m.Members = append(m.Members, member)
+			savedPath, err := saveManifest(m)
+			if err != nil {
+				return err
+			}
+			payload = map[string]any{"name": name, "member": member, "added": true, "manifest": savedPath}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"name": name, "member": member, "added": true, "manifest": path})
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(payload)
 	}}
 	root.AddCommand(add)
 
@@ -224,7 +325,7 @@ func workspaceCmd() *cobra.Command {
 				} else {
 					_ = extractAfterImportAt(cmd.Context(), targetDB, started)
 				}
-			} else {
+			} else if _, err := os.Stat(targetDB); err == nil {
 				db, err := openDBAt(targetDB)
 				if err != nil {
 					status = "unavailable"
@@ -232,6 +333,9 @@ func workspaceCmd() *cobra.Command {
 				} else {
 					closeDB(db)
 				}
+			} else {
+				status = "unavailable"
+				refreshErr = fmt.Errorf("no trace.db or memory.db found for member")
 			}
 			entry := map[string]any{"member": member, "database": targetDB, "status": status}
 			if refreshErr != nil {
@@ -321,13 +425,28 @@ func workspaceCmd() *cobra.Command {
 			sources := []workspaceSource{}
 			seen := map[string]bool{}
 			partial, _ := report["partial"].(bool)
+			searchStatuses := map[string]string{}
+			if prior, ok := report["sources"].([]workspace.SourceStatus); ok {
+				for _, s := range prior {
+					searchStatuses[canonicalWorkspaceDBKey(s.Database)] = s.Status
+				}
+			}
+			entityQuery := strings.TrimSpace(query)
+			redEntity := (redact.Redactor{}).Text(entityQuery)
+			canQueryEntity := entityQuery != "" && len(entityQuery) <= 1024 && len(redEntity) <= 1024 &&
+				utf8.ValidString(entityQuery) && !strings.ContainsFunc(entityQuery, unicode.IsControl)
 			for _, member := range m.Members {
 				dbPathMember := memberBrainDB(member)
-				if seen[dbPathMember] {
+				canonKey := canonicalWorkspaceDBKey(dbPathMember)
+				if seen[canonKey] {
 					continue
 				}
-				seen[dbPathMember] = true
+				seen[canonKey] = true
 				source := workspaceSource{Database: dbPathMember, Status: "ready"}
+				if searchStatuses[canonKey] == "unavailable" {
+					source.Status = "unavailable"
+					partial = true
+				}
 				db, err := openReadOnlyMemory(dbPathMember)
 				if err != nil {
 					source.Status = "unavailable"
@@ -335,25 +454,27 @@ func workspaceCmd() *cobra.Command {
 					sources = append(sources, source)
 					continue
 				}
-				var opts store.FactQuery
-				opts.Scope = "project"
-				opts.At = time.Now().UnixMilli()
-				opts.KnownAt = opts.At
-				opts.Limit = 50
-				opts.Entity = query
-				res, err := store.QueryFacts(ctx, db, opts)
-				db.Close()
-				if err != nil {
-					source.Status = "unavailable"
-					partial = true
-				} else {
-					for i := range res.Facts {
-						if len(facts) >= 50 {
-							break
+				if canQueryEntity {
+					var opts store.FactQuery
+					opts.Scope = "project"
+					opts.At = time.Now().UnixMilli()
+					opts.KnownAt = opts.At
+					opts.Limit = 50
+					opts.Entity = entityQuery
+					res, err := store.QueryFacts(ctx, db, opts)
+					if err != nil {
+						source.Status = "unavailable"
+						partial = true
+					} else {
+						for i := range res.Facts {
+							if len(facts) >= 50 {
+								break
+							}
+							facts = append(facts, readFact(res.Facts[i]))
 						}
-						facts = append(facts, readFact(res.Facts[i]))
 					}
 				}
+				db.Close()
 				sources = append(sources, source)
 			}
 			report["kind"] = k

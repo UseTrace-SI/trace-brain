@@ -55,7 +55,10 @@ The command prints protocol-1 JSON:
 - A database that is missing, unreadable or written by a newer version is listed
   with the status `unavailable`, and `partial` becomes `true`. The other sources
   are still searched.
-- Databases are opened read-only, and the command has a two-second deadline.
+- Databases are opened read-only and read with bounded concurrency (up to 4
+  workers) under a two-second deadline. If healthy sources finish while a slow
+  source times out, the healthy results are returned with `partial: true` and the
+  timed-out source marked `unavailable`.
 
 ## Named workspaces
 
@@ -77,8 +80,9 @@ trace-brain workspace inspect query platform "flaky tests"
 | `workspace refresh <name>` | For each member, import its Trace history into its own memory database and run the offline fact extractor. |
 | `workspace inspect <kind> <name> <query>` | Search all members. `<kind>` is `context`, `query`, `graph`, `impact` or `review`. |
 
-**Manifests** are JSON files at `.trace-brain/workspaces/<name>.json`, relative to
-the directory in which you run the command, with owner-only permissions:
+**Manifests** are JSON files at `.trace-brain/workspaces/<name>.json` under the
+resolved project root (the Git repository root when inside Git, else the current
+working directory), with owner-only permissions and file-locked atomic updates:
 
 ```json
 {
@@ -88,17 +92,22 @@ the directory in which you run the command, with owner-only permissions:
 }
 ```
 
-A workspace name must not be empty, `.` or `..`, and must not contain `/` or `\`. A
-workspace can have at most 16 members.
+A workspace name must start with an ASCII letter or digit and contain only ASCII
+letters, digits, `_`, `.` and `-` (up to 64 characters; Windows reserved device
+names are rejected). A workspace can have at most 16 members, and `workspace create`
+refuses to overwrite a corrupt manifest.
 
 **Member databases.** For a member directory, trace-brain uses
-`.trace/brain/memory.db` when it exists, otherwise an existing
-`.trace-brain/memory.db`, otherwise `.trace/brain/memory.db`. Its Trace history is
-`.trace/trace.db`, or `trace.db` in the member directory.
+`.trace-brain/memory.db` when it exists, otherwise `.trace/brain/memory.db` when
+`.trace/brain/memory.db` or `.trace/trace.db` exists, otherwise
+`.trace-brain/memory.db`. Its Trace history is `.trace/trace.db`, or `trace.db` in
+the member directory.
 
 **Refresh** prints one entry per member with the status `ready`, `import_failed` or
 `unavailable`, and an `error` text when something went wrong. A member without a
-Trace history only gets its memory database opened.
+Trace history only has its existing memory database opened; if neither `trace.db`
+nor `memory.db` exists, it is reported `unavailable` without creating an empty
+database.
 
 **Inspect** prints JSON with `kind`, `workspace`, `query`, `sources`, `partial` and
 `memories`. The kinds `graph`, `impact` and `review` also return `facts`: the

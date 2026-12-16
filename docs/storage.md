@@ -14,26 +14,32 @@ which bounds apply.
 
 ## Database location
 
-`--db PATH` selects the database. Without it, trace-brain looks in the current
-directory:
+`--db PATH` selects the database. Without `--db`, `TRACE_BRAIN_DB` selects it when
+set. Otherwise trace-brain resolves the project root first: inside a trusted Git
+repository it uses the nearest directory from the working directory up to the
+repository root that already holds `.trace-brain/memory.db`,
+`.trace/brain/memory.db` or `.trace/trace.db`, else the repository root (so
+subdirectories share one database). Outside a Git repository it uses the current
+working directory. At that project root:
 
 | Situation | Database |
 | --- | --- |
 | `.trace-brain/memory.db` exists | `.trace-brain/memory.db` |
-| Otherwise, `.trace/trace.db` exists (a project initialized with Trace) | `.trace/brain/memory.db` |
+| Otherwise, `.trace/brain/memory.db` or `.trace/trace.db` exists (a project initialized with Trace) | `.trace/brain/memory.db` |
 | Otherwise | `.trace-brain/memory.db` |
 
 A database that already exists in `.trace-brain/` therefore keeps being used after
-you initialize Trace in the same repository, so local data is preserved.
-
-The path is relative to the working directory. Running trace-brain in a
-subdirectory creates a separate, empty database there. Run it from the repository
-root, use `trace brain ...` (which runs it in the repository root), or pass an
-absolute `--db`.
+you initialize Trace in the same repository, so local data is preserved. When
+trace-brain opens a resolved standalone `.trace-brain/memory.db` inside a Git
+repository, it adds `.trace-brain/` to `.git/info/exclude` automatically, and
+`doctor` warns about any stray subdirectory databases created by older releases.
 
 Commands that write create the database and its directory (mode 0700) when they
-are missing. That includes `status`, `recall`, `remember`, `setup`, `doctor` and
-`mcp`. Commands that only read never create a database; see the
+are missing (`remember`, `setup`, `refresh`, `doctor`, `documents sync`, `mcp`,
+etc.). Commands that only read (`status`, `overview`, `dash`, `recall`, `query`,
+`brief`, `viz`, `get`, `history`, `verify`, `export`, `context`, `semantic`,
+`documents list`, `workspace query`, `workspace inspect`, fact reads,
+`consolidate review`/`show`) never create a database; see the
 [command reference](cli.md#conventions).
 
 ## Files
@@ -44,7 +50,8 @@ are missing. That includes `status`, `recall`, `remember`, `setup`, `doctor` and
 | `memory.db-wal`, `memory.db-shm` | SQLite write-ahead log files, present while the database is in use |
 | `viz.html` | Written beside the database by `trace-brain viz` |
 | `memory.db.watch.lock`, `.watch.pid`, `.watch.log`, `.watch.stop`, `.watch.ack` | Watcher state, see [ingest.md](ingest.md#watching) |
-| `.trace-brain/workspaces/<name>.json` | Workspace manifests, relative to where the command was run |
+| `.trace-brain/workspaces/<name>.json` | Workspace manifests, under the resolved project root (Git root when inside Git, else working directory) |
+| `$XDG_CONFIG_HOME/trace-brain/webhooks.json` (or OS user config dir) | Private user-level webhook registry (mode `0600`), keyed by canonical database path |
 | `~/.trace/redaction.key`, or `$TRACE_HOME/redaction.key` when `TRACE_HOME` is set to an absolute path | The redaction key shared with the Trace CLI, see [privacy.md](privacy.md#the-redaction-key) |
 
 To back up the memory, copy the database while no trace-brain process is writing
@@ -198,14 +205,14 @@ Consolidation:
 
 ## Platforms and build
 
-- macOS and Linux run the full CI suite; Windows builds are cross-compiled
-  (`windows/amd64` and `windows/arm64`) and smoke-tested on `windows-latest`
-  in CI.
+- macOS, Linux and Windows run the full CI suite; Windows builds are also
+  cross-compiled (`windows/amd64` and `windows/arm64`) and smoke-tested with a
+  memory round trip on `windows-latest` in CI.
 - trace-brain is pure Go. SQLite is the pure-Go `modernc.org/sqlite` driver, so no
   C compiler is needed and builds work with `CGO_ENABLED=0`.
 - `go.mod` declares the language version Go 1.26 and selects the Go 1.27.5
   toolchain for builds, which the project chose for its patched certificate
   verifier. CI pins that compiler and runs `govulncheck`. Runtime dependencies are
   pinned in `go.mod` and `go.sum`.
-- The bundle build compiles `trace`, `trace-brain` and `trace-graph` for macOS and
-  Linux on amd64 and arm64 and gives all three the same version.
+- The bundle build compiles `trace`, `trace-brain` and `trace-graph` for macOS,
+  Linux and Windows on amd64 and arm64 and gives all three the same version.

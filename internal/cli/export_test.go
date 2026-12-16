@@ -170,3 +170,57 @@ func TestExportRedactsURLPasswordsWithEmptyUserName(t *testing.T) {
 		}
 	}
 }
+
+func TestExportRedactsScopeErrorHandlesLegacyScopeAndNoJSONHTMLEscape(t *testing.T) {
+	t.Setenv("TRACE_HOME", t.TempDir())
+	dbFile := filepath.Join(t.TempDir(), "memory.db")
+	db, err := store.Open(dbFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	if err := store.Remember(context.Background(), db, "mem-angle", "project", "Keep a < b && c > d unescaped in JSON.", "manual", now); err != nil {
+		t.Fatal(err)
+	}
+	// Insert a legacy fact whose scope contains a control character (invalid under factText).
+	if _, err := db.Exec(`INSERT INTO facts VALUES('fact-00000000000000000000000000000099',?,'svc','uses','redis',1,NULL,1,NULL,'mem-angle','hash',0)`, "bad\x01scope"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	// 1. Full export skips invalid legacy scope cleanly (marking facts_truncated=true) and keeps < > & unescaped in JSON.
+	var out bytes.Buffer
+	cmd := newRoot()
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--db", dbFile, "export", "--format", "json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("full export failed on legacy invalid scope: %v (%s)", err, &out)
+	}
+	if strings.Contains(out.String(), `\u003c`) || strings.Contains(out.String(), `\u003e`) || strings.Contains(out.String(), `\u0026`) {
+		t.Fatalf("JSON export HTML-escaped angle brackets or ampersand:\n%s", &out)
+	}
+	var payload brainExportPayload
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.FactsTruncated {
+		t.Fatal("expected FactsTruncated=true when invalid legacy scope was skipped")
+	}
+
+	// 2. Explicit invalid --scope containing a secret must redact the secret in the error message.
+	secret := "ghp_" + strings.Repeat("Qw12", 9)
+	badScope := "bad\x01scope-" + secret
+	out.Reset()
+	errCmd := newRoot()
+	errCmd.SetOut(&out)
+	errCmd.SetErr(&out)
+	errCmd.SetArgs([]string{"--db", dbFile, "export", "--format", "json", "--scope", badScope})
+	err = errCmd.Execute()
+	if err == nil {
+		t.Fatal("expected error for invalid --scope with control char")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("export error leaked raw secret in scope: %v", err)
+	}
+}

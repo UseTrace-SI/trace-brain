@@ -6,10 +6,13 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
+	"weak"
 
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 )
@@ -237,22 +240,26 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 		filter += " AND (m.scope='global' OR m.source IN " + localSources + " OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))"
 		params = append(params, opts.SourceDB)
 	}
+	hasUpdatedAt, err := hasUpdatedAtColumn(ctx, db)
+	if err != nil {
+		return nil, err
+	}
 	fetch := opts.Limit * searchOverfetch
 	var found []searchCandidate
 	if len(terms) == 0 {
-		found, err = searchCandidates(ctx, db, "", filter, params, nil, fetch, false, opts.SnippetChars)
+		found, err = searchCandidates(ctx, db, hasUpdatedAt, "", filter, params, nil, fetch, false)
 	} else {
 		// Memories containing every word form the first tier. Only when that
 		// tier cannot fill the window are any-word matches added, excluding
 		// the rows already selected, so the cost stays near one OR query.
-		found, err = searchCandidates(ctx, db, strings.Join(quoteTerms(terms), " "), filter, params, nil, fetch, true, opts.SnippetChars)
+		found, err = searchCandidates(ctx, db, hasUpdatedAt, strings.Join(quoteTerms(terms), " "), filter, params, nil, fetch, true)
 		if err == nil && len(terms) > 1 && len(found) < fetch {
 			exclude := make([]any, len(found))
 			for i, c := range found {
 				exclude[i] = c.rowid
 			}
 			var partial []searchCandidate
-			partial, err = searchCandidates(ctx, db, anyTermQuery(terms), filter, params, exclude, fetch-len(found), false, opts.SnippetChars)
+			partial, err = searchCandidates(ctx, db, hasUpdatedAt, anyTermQuery(terms), filter, params, exclude, fetch-len(found), false)
 			found = append(found, partial...)
 		}
 	}
@@ -326,12 +333,27 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 	seen := map[[32]byte]bool{}
 	r := redact.Redactor{}
 	for _, c := range found {
-		key := dedupKey(c.Scope, c.Content, c.tail, c.ContentTruncated)
+		// Redact bounded full content BEFORE truncating to SnippetChars so a
+		// secret or <private>...</private> span crossing the snippet boundary
+		// is never split into an unrecognised fragment.
+		c.Scope = r.Text(c.Scope)
+		full := r.Text(c.Content)
+		snippet, snippetTruncated := truncateRedactedSnippet(full, opts.SnippetChars)
+		c.Content = snippet
+		c.ContentTruncated = snippetTruncated || c.rawTruncated
+		tail := ""
+		if c.ContentTruncated {
+			if c.rawTruncated {
+				tail = r.Text(c.tail)
+			} else {
+				tail = trailingRunes(full, dedupTailChars)
+			}
+		}
+		key := dedupKey(c.Scope, c.Content, tail, c.ContentTruncated)
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		c.Scope, c.Content = r.Text(c.Scope), r.Text(c.Content)
 		results = append(results, c.SearchResult)
 		if len(results) == opts.Limit {
 			break
@@ -340,12 +362,47 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 	return results, ctx.Err()
 }
 
+// truncateRedactedSnippet caps already-redacted text at maxRunes without
+// splitting a UTF-8 rune or a redaction marker.
+func truncateRedactedSnippet(text string, maxRunes int) (string, bool) {
+	if maxRunes <= 0 {
+		return "", text != ""
+	}
+	count := 0
+	cut := len(text)
+	truncated := false
+	for i := range text {
+		if count == maxRunes {
+			cut = i
+			truncated = true
+			break
+		}
+		count++
+	}
+	if !truncated {
+		return text, false
+	}
+	if start := enclosingMarkerStart(text, cut); start >= 0 {
+		cut = start
+	}
+	return text[:cut], true
+}
+
+func trailingRunes(text string, n int) string {
+	runes := []rune(text)
+	if len(runes) <= n {
+		return text
+	}
+	return string(runes[len(runes)-n:])
+}
+
 type searchCandidate struct {
 	SearchResult
-	rowid     int64
-	relevance float64 // -bm25(), larger is more relevant
-	tail      string
-	recencyAt int64
+	rowid        int64
+	relevance    float64 // -bm25(), larger is more relevant
+	tail         string
+	rawTruncated bool
+	recencyAt    int64
 }
 
 // searchCandidates selects up to limit memories matching the FTS expression
@@ -355,7 +412,74 @@ type searchReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+var (
+	updatedAtCacheMu sync.Mutex
+	updatedAtCache   = map[weak.Pointer[sql.DB]]bool{}
+)
+
+func cacheUpdatedAt(db *sql.DB, has bool) {
+	if db == nil {
+		return
+	}
+	wp := weak.Make(db)
+	updatedAtCacheMu.Lock()
+	_, existed := updatedAtCache[wp]
+	updatedAtCache[wp] = has
+	updatedAtCacheMu.Unlock()
+	if !existed {
+		runtime.AddCleanup(db, func(k weak.Pointer[sql.DB]) {
+			updatedAtCacheMu.Lock()
+			delete(updatedAtCache, k)
+			updatedAtCacheMu.Unlock()
+		}, wp)
+	}
+}
+
+func forgetUpdatedAt(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	wp := weak.Make(db)
+	updatedAtCacheMu.Lock()
+	delete(updatedAtCache, wp)
+	updatedAtCacheMu.Unlock()
+}
+
 func hasUpdatedAtColumn(ctx context.Context, db searchReader) (bool, error) {
+	sqlDB, isDB := db.(*sql.DB)
+	if isDB {
+		wp := weak.Make(sqlDB)
+		updatedAtCacheMu.Lock()
+		cached, ok := updatedAtCache[wp]
+		updatedAtCacheMu.Unlock()
+		if ok {
+			return cached, nil
+		}
+	}
+	// Schema version 6 introduced updated_at on memories; check user_version
+	// first so modern databases avoid running pragma_table_info('memories').
+	verRows, err := db.QueryContext(ctx, "PRAGMA user_version")
+	if err != nil {
+		return false, err
+	}
+	var userVersion int
+	if verRows.Next() {
+		if err := verRows.Scan(&userVersion); err != nil {
+			verRows.Close()
+			return false, err
+		}
+	}
+	verErr := verRows.Err()
+	verRows.Close()
+	if verErr != nil {
+		return false, verErr
+	}
+	if userVersion >= 6 {
+		if isDB {
+			cacheUpdatedAt(sqlDB, true)
+		}
+		return true, nil
+	}
 	rows, err := db.QueryContext(ctx, "SELECT count(*) FROM pragma_table_info('memories') WHERE name='updated_at'")
 	if err != nil {
 		return false, err
@@ -367,14 +491,19 @@ func hasUpdatedAtColumn(ctx context.Context, db searchReader) (bool, error) {
 			return false, err
 		}
 	}
-	return count > 0, rows.Err()
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	has := count > 0
+	if isDB {
+		cacheUpdatedAt(sqlDB, has)
+	}
+	return has, nil
 }
 
-func searchCandidates(ctx context.Context, db searchReader, match, filter string, params, exclude []any, limit int, matchedAllTerms bool, snippetChars int) ([]searchCandidate, error) {
-	hasUpdatedAt, err := hasUpdatedAtColumn(ctx, db)
-	if err != nil {
-		return nil, err
-	}
+const searchContentFetchChars = 65537
+
+func searchCandidates(ctx context.Context, db searchReader, hasUpdatedAt bool, match, filter string, params, exclude []any, limit int, matchedAllTerms bool) ([]searchCandidate, error) {
 	updatedExpr := "m.created_at"
 	orderExpr := "m.created_at DESC, m.id"
 	if hasUpdatedAt {
@@ -399,7 +528,7 @@ func searchCandidates(ctx context.Context, db searchReader, match, filter string
 		SELECT c.rid, c.rank, m.id, m.scope, substr(m.content,1,?), length(m.content)>?, substr(m.content,-?),
 		COALESCE(m.source,''), COALESCE(m.session_id,''), COALESCE(m.turn_id,''), m.created_at, ` + updatedExpr + `
 		FROM c JOIN memories m ON m.rowid=c.rid`
-	args = append(args, snippetChars, snippetChars, dedupTailChars)
+	args = append(args, searchContentFetchChars, searchContentFetchChars, dedupTailChars)
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -409,7 +538,7 @@ func searchCandidates(ctx context.Context, db searchReader, match, filter string
 	for rows.Next() {
 		c := searchCandidate{SearchResult: SearchResult{MatchedAllTerms: matchedAllTerms}}
 		var rank float64
-		if err := rows.Scan(&c.rowid, &rank, &c.ID, &c.Scope, &c.Content, &c.ContentTruncated, &c.tail, &c.Source, &c.SessionID, &c.TurnID, &c.CreatedAt, &c.recencyAt); err != nil {
+		if err := rows.Scan(&c.rowid, &rank, &c.ID, &c.Scope, &c.Content, &c.rawTruncated, &c.tail, &c.Source, &c.SessionID, &c.TurnID, &c.CreatedAt, &c.recencyAt); err != nil {
 			return nil, err
 		}
 		// SQLite's bm25() is negative; larger magnitude is more relevant.

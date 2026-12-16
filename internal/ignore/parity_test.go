@@ -89,6 +89,7 @@ func TestPolicyFileMustBeABoundedRegularFile(t *testing.T) {
 }
 
 func TestRepositoryRoot(t *testing.T) {
+	// An empty .git directory in a parent must NOT be treated as a repository root.
 	root := t.TempDir()
 	sub := filepath.Join(root, "a", "b")
 	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o700); err != nil {
@@ -97,7 +98,53 @@ func TestRepositoryRoot(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if got := RepositoryRoot(sub); got != sub {
+		t.Fatalf("empty .git dir treated as repo root: got %q, want %q", got, sub)
+	}
+
+	// A .git directory containing a regular HEAD file IS recognized.
+	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if got := RepositoryRoot(sub); got != root {
-		t.Fatalf("RepositoryRoot = %q; want %q", got, root)
+		t.Fatalf("RepositoryRoot(.git/HEAD) = %q; want %q", got, root)
+	}
+
+	// A regular .git file beginning with "gitdir: " IS recognized (worktree/submodule),
+	// whereas arbitrary content or an empty gitdir pointer is ignored.
+	wtRoot := t.TempDir()
+	wtSub := filepath.Join(wtRoot, "pkg")
+	if err := os.MkdirAll(wtSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("not a gitdir\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := RepositoryRoot(wtSub); got != wtSub {
+		t.Fatalf("invalid .git file treated as repo root: got %q, want %q", got, wtSub)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir:   \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := RepositoryRoot(wtSub); got != wtSub {
+		t.Fatalf("blank gitdir .git file treated as repo root: got %q, want %q", got, wtSub)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: /path/to/main/.git/worktrees/wt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := RepositoryRoot(wtSub); got != wtRoot {
+		t.Fatalf("RepositoryRoot(worktree .git file) = %q; want %q", got, wtRoot)
+	}
+
+	// A symlinked .git entry is rejected.
+	linkRoot := t.TempDir()
+	linkSub := filepath.Join(linkRoot, "sub")
+	if err := os.MkdirAll(linkSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(linkRoot, ".git")); err == nil {
+		if got := RepositoryRoot(linkSub); got != linkSub {
+			t.Fatalf("symlinked .git treated as repo root: got %q, want %q", got, linkSub)
+		}
 	}
 }

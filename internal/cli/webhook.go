@@ -40,11 +40,12 @@ func redactWebhook(h store.Webhook) any {
 
 // webhookLong is the egress notice shown by `trace-brain webhook --help`.
 const webhookLong = `Webhooks send data off this machine. After a memory is added, updated or
-forgotten, or a fact is asserted, retracted or forgotten, trace-brain POSTs a
-JSON event to every webhook registered for the memory database, signed with
-HMAC-SHA256 in the X-Trace-Signature header. Events carry memory content and
-fact values. That text is redacted before it is stored and again before it is
-sent, but it is still your project's data.
+forgotten, a fact is asserted, retracted or forgotten, or a consolidation is
+applied or undone (consolidation.applied, consolidation.undone), trace-brain
+POSTs a JSON event to every webhook registered for the memory database, signed
+with HMAC-SHA256 in the X-Trace-Signature header. Events carry memory content,
+fact values and consolidation metadata. That text is redacted before it is
+stored and again before it is sent, but it is still your project's data.
 
 Registrations are kept in your user configuration directory
 ($XDG_CONFIG_HOME/trace-brain/webhooks.json when XDG_CONFIG_HOME is set),
@@ -135,6 +136,12 @@ func webhookCmd() *cobra.Command {
 				return fmt.Errorf("webhook secret from stdin is empty")
 			}
 		}
+		if strings.TrimSpace(secret) == "" {
+			return fmt.Errorf("webhook secret is required")
+		}
+		if _, err := store.ValidateWebhookURL(args[0]); err != nil {
+			return err
+		}
 		db, err := openDB()
 		if err != nil {
 			return err
@@ -221,6 +228,9 @@ func webhookCmd() *cobra.Command {
 	}}
 	var migrateEgress bool
 	migrate := &cobra.Command{Use: "migrate", Args: cobra.NoArgs, Short: "Move webhooks an older release stored in the database to the user registry (requires --allow-egress)", RunE: func(cmd *cobra.Command, _ []string) error {
+		if err := requireExistingDB(); err != nil {
+			return err
+		}
 		db, err := openDB()
 		if err != nil {
 			return err

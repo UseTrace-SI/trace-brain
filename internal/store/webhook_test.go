@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -275,5 +276,174 @@ func TestWebhookSSRFHardeningCloseDetachAndConcurrentLocking(t *testing.T) {
 	}
 	if len(attachedWebhooks(db)) != 0 {
 		t.Fatalf("Close did not detach webhooks for closed DB")
+	}
+}
+
+func TestWebhookZonedIPv6ExpandedCIDRsHTTPRebindCancelAndSymlink(t *testing.T) {
+	webhookRegistry(t)
+	// Zoned IPv6, IPv4-mapped IPv6, RFC 5737/6890, Teredo, 6to4, site-local IPv6.
+	for _, rawAddr := range []string{
+		"fe80::1%eth0",
+		"::ffff:127.0.0.1",
+		"::ffff:169.254.169.254",
+		"::ffff:8.8.8.8",
+		"::10.0.0.1",
+		"::169.254.169.254",
+		"::127.0.0.1",
+		"fec0::1",
+		"2002:c000:0201::1",
+		"2001::1",
+		"2001:db8::1",
+		"100::1",
+		"192.0.0.1",
+		"192.0.2.1",
+		"192.88.99.1",
+		"198.51.100.1",
+		"203.0.113.1",
+	} {
+		addr, err := netip.ParseAddr(rawAddr)
+		if err != nil {
+			t.Fatalf("parse %q: %v", rawAddr, err)
+		}
+		if !isBlockedWebhookAddr(addr, true) {
+			t.Fatalf("expected %s to be blocked even with allowLoopback=true", rawAddr)
+		}
+	}
+	for _, badURL := range []string{
+		"https://[fe80::1%25eth0]/hook",
+		"http://[fe80::1%25lo0]/hook",
+		"https://[::ffff:127.0.0.1]/hook",
+		"http://[::ffff:127.0.0.1]/hook",
+		"https://[::10.0.0.1]/hook",
+		"https://[::169.254.169.254]/hook",
+		"http://[::127.0.0.1]/hook",
+		"https://[fec0::1]/hook",
+		"https://[2002:0102:0304::1]/hook",
+		"https://[2001::1]/hook",
+		"https://192.0.2.1/hook",
+		"https://198.51.100.1/hook",
+		"https://203.0.113.1/hook",
+	} {
+		if _, err := ValidateWebhookURL(badURL); err == nil {
+			t.Fatalf("expected URL %s to be rejected", badURL)
+		}
+	}
+	// IPv6 loopback ::1 remains allowed when allowLoopback=true despite ::/96 being blocked.
+	v6Loop := netip.MustParseAddr("::1")
+	if isBlockedWebhookAddr(v6Loop, true) {
+		t.Fatal("expected ::1 to be allowed when allowLoopback=true")
+	}
+	if !isBlockedWebhookAddr(v6Loop, false) {
+		t.Fatal("expected ::1 to be blocked when allowLoopback=false")
+	}
+	for _, goodLoop := range []string{"http://[::1]:8080/hook", "https://[::1]/hook"} {
+		if _, err := ValidateWebhookURL(goodLoop); err != nil {
+			t.Fatalf("expected loopback IPv6 URL %s to be accepted: %v", goodLoop, err)
+		}
+	}
+
+	// Plaintext HTTP webhook must refuse non-loopback DNS resolution even for localhost.
+	origLookup := lookupWebhookAddrs
+	lookupWebhookAddrs = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+	}
+	t.Cleanup(func() { lookupWebhookAddrs = origLookup })
+	client := webhookHTTPClient(true, true, time.Second)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://localhost:8080/hook", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := client.Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatal("plaintext http webhook dialed a non-loopback address")
+	} else if !strings.Contains(err.Error(), "loopback") {
+		t.Fatalf("unexpected error for http non-loopback dial: %v", err)
+	}
+	lookupWebhookAddrs = origLookup
+
+	// Cancelled context must abort DispatchEvent before sending HTTP requests.
+	db, err := Open(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer Close(db)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	AttachWebhooks(db, []Webhook{{ID: "wh-cancel", URL: srv.URL, Secret: "sec", CreatedAt: 1}})
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	DispatchEvent(canceledCtx, db, "memory.added", map[string]any{"content": "hello"})
+	if hits.Load() != 0 {
+		t.Fatalf("DispatchEvent delivered %d requests despite canceled context", hits.Load())
+	}
+
+	// Symlinked webhooks.json must be rejected without following the link.
+	cfgPath, err := WebhookConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(target, []byte(`{"version":1,"databases":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, cfgPath); err == nil {
+		if _, err := ListWebhooks("any-key"); err == nil {
+			t.Fatal("ListWebhooks followed a symlinked webhooks.json")
+		}
+	}
+}
+
+func TestWebhookDialNormalizesIPv4MappedResolverResults(t *testing.T) {
+	// Dual-stack hosts resolve plain v4 hostnames to IPv4-mapped IPv6
+	// (::ffff:a.b.c.d). Dial policy must evaluate the native v4 address:
+	// mapped loopback is deliverable when loopback is allowed, mapped
+	// private space stays blocked.
+	origLookup := lookupWebhookAddrs
+	t.Cleanup(func() { lookupWebhookAddrs = origLookup })
+
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	newReq := func() *http.Request {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, target.URL, strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	client := webhookHTTPClient(true, true, time.Second)
+
+	lookupWebhookAddrs = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("::ffff:127.0.0.1")}, nil
+	}
+	resp, err := client.Do(newReq())
+	if err != nil {
+		t.Fatalf("mapped loopback resolver result must dial when loopback is allowed: %v", err)
+	}
+	resp.Body.Close()
+	client.CloseIdleConnections()
+	if hits.Load() != 1 {
+		t.Fatalf("expected 1 delivery through mapped loopback, got %d", hits.Load())
+	}
+
+	lookupWebhookAddrs = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("::ffff:10.0.0.1")}, nil
+	}
+	// Fresh client: the previous idle connection would bypass DialContext.
+	blockedClient := webhookHTTPClient(true, true, time.Second)
+	defer blockedClient.CloseIdleConnections()
+	if _, err := blockedClient.Do(newReq()); err == nil || !strings.Contains(err.Error(), "blocked") {
+		t.Fatalf("mapped private resolver result must stay blocked: %v", err)
 	}
 }

@@ -89,7 +89,23 @@ func TestOllamaGenerateDefersToCallerContextDeadline(t *testing.T) {
 	if _, err := slow.Generate(ctx, "m:1", "extract", json.RawMessage(`{"type":"object"}`)); err == nil {
 		t.Fatal("expected Generate to fail when caller context deadline expires")
 	}
+
+	// Verify Generate attaches a default deadline when the caller context has none.
+	var sawDeadline bool
+	inspect := testOllama(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	inspect.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		_, sawDeadline = req.Context().Deadline()
+		return nil, errors.New("stop")
+	})
+	_, _ = inspect.Generate(context.Background(), "m:1", "extract", json.RawMessage(`{"type":"object"}`))
+	if !sawDeadline {
+		t.Fatal("Generate did not apply a default timeout when ctx had no deadline")
+	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 type blockingRoundTripper struct{}
 

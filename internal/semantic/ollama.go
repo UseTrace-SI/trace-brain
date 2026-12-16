@@ -29,10 +29,11 @@ func NewOllama(endpoint string) (*Ollama, error) {
 	}
 	// A bare trailing "?" leaves RawQuery empty but survives u.String(), which
 	// turned every request path into a query string against the root.
-	if (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || (u.Path != "" && u.Path != "/") {
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || (u.Path != "" && u.Path != "/") {
 		return nil, fmt.Errorf("model endpoint must be an HTTP(S) loopback origin without credentials, path or query")
 	}
-	host := u.Hostname()
+	host := strings.ToLower(u.Hostname())
 	ip := net.ParseIP(host)
 	if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return nil, fmt.Errorf("model endpoint must use localhost or a loopback IP")
@@ -63,7 +64,7 @@ func NewOllama(endpoint string) (*Ollama, error) {
 		}
 		return nil, last
 	}
-	return &Ollama{origin: u.Scheme + "://" + u.Host, client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("model redirects are not allowed") }}}, nil
+	return &Ollama{origin: scheme + "://" + u.Host, client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("model redirects are not allowed") }}}, nil
 }
 
 func (o *Ollama) Origin() string { return o.origin }

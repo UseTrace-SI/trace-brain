@@ -211,12 +211,24 @@ func extractSheetText(ctx context.Context, data []byte, shared []string, budget 
 				}
 				currentValue.Reset()
 			}
-			if inCell && (node.Name.Local == "v" || node.Name.Local == "t") {
-				inValue = true
+			if inCell {
+				if node.Name.Local == "v" {
+					inValue = true
+				} else if node.Name.Local == "t" && len(stack) >= 2 {
+					// Accept <is><t> and <is><r><t>, skipping phonetic <rPh><t>.
+					parent := stack[len(stack)-2].Local
+					if parent == "is" || parent == "r" {
+						inValue = true
+					}
+				}
 			}
 		case xml.CharData:
 			if inValue {
-				if cellType != "s" && currentValue.Len()+len(node) > budget {
+				if cellType == "s" {
+					if currentValue.Len()+len(node) > 64 {
+						return fmt.Errorf("XLSX shared string index exceeds budget")
+					}
+				} else if currentValue.Len()+len(node) > budget {
 					return fmt.Errorf("XLSX extracted text exceeds 128 KiB")
 				}
 				currentValue.Write(node)

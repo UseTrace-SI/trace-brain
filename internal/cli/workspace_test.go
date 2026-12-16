@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/UseTrace-SI/trace-brain/internal/store"
@@ -125,6 +126,17 @@ func TestWorkspaceMemberPrecedenceCapRefreshAndDelegatedSearch(t *testing.T) {
 	t.Chdir(wsRoot)
 	savedDB, savedRoot, savedRes := dbPath, projectRoot, databaseResolved
 	t.Cleanup(func() { dbPath, projectRoot, databaseResolved = savedDB, savedRoot, savedRes })
+	// Mark wsRoot as the project's Git root so findProjectRoot stops there.
+	// Without the marker, the per-command resolution walks up from the cwd
+	// and can latch onto a stray parent .git (e.g. a leftover /tmp/.git),
+	// redirecting the workspace manifest outside the sandbox, where stale
+	// state from earlier runs breaks the member-cap checks.
+	if err := os.MkdirAll(filepath.Join(wsRoot, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsRoot, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	sentinelDB := filepath.Join(wsRoot, "sentinel.db")
 	run := func(args ...string) (string, error) {
@@ -198,5 +210,137 @@ func TestWorkspaceMemberPrecedenceCapRefreshAndDelegatedSearch(t *testing.T) {
 	}
 	if _, err := run("workspace", "add", "team", filepath.Join(wsRoot, "member-17")); err == nil {
 		t.Fatal("workspace add accepted a 17th member past the 16-member cap")
+	}
+}
+
+func TestWorkspaceValidationCorruptManifestLockingRefreshAndInspect(t *testing.T) {
+	wsRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(wsRoot, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsRoot, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(wsRoot)
+	savedDB, savedRoot, savedRes := dbPath, projectRoot, databaseResolved
+	t.Cleanup(func() { dbPath, projectRoot, databaseResolved = savedDB, savedRoot, savedRes })
+
+	sentinelDB := filepath.Join(wsRoot, "sentinel.db")
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := newRoot()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"--db", sentinelDB}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	// 1. Invalid / Windows-unsafe workspace names are rejected.
+	for _, badName := range []string{"a:b", "a*b", "a?b", "bad\x00name", "CON", "nul", ".hidden", "../escape", strings.Repeat("a", 65)} {
+		if _, err := run("workspace", "create", badName); err == nil {
+			t.Fatalf("workspace create accepted invalid name %q", badName)
+		}
+	}
+
+	// 2. Corrupt JSON manifest must NOT be silently overwritten by workspace create.
+	wsDir := filepath.Join(wsRoot, ".trace-brain", "workspaces")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	corruptPath := filepath.Join(wsDir, "broken.json")
+	if err := os.WriteFile(corruptPath, []byte("{corrupt json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("workspace", "create", "broken"); err == nil {
+		t.Fatal("workspace create silently overwrote corrupt JSON manifest")
+	}
+	if data, err := os.ReadFile(corruptPath); err != nil || string(data) != "{corrupt json" {
+		t.Fatalf("corrupt manifest was modified: %q %v", data, err)
+	}
+
+	// 3. workspace refresh skips creating empty DBs when neither trace.db nor memory.db exists.
+	emptyMember := filepath.Join(wsRoot, "empty-member")
+	if err := os.MkdirAll(emptyMember, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("workspace", "add", "cleanws", emptyMember); err != nil {
+		t.Fatal(err)
+	}
+	refOut, err := run("workspace", "refresh", "cleanws")
+	if err != nil {
+		t.Fatalf("workspace refresh: %v", err)
+	}
+	if !strings.Contains(refOut, `"unavailable"`) {
+		t.Fatalf("expected empty member to report unavailable on refresh: %s", refOut)
+	}
+	if _, err := os.Stat(filepath.Join(emptyMember, ".trace-brain", "memory.db")); !os.IsNotExist(err) {
+		t.Fatalf("workspace refresh created an empty memory.db for member with no trace.db/memory.db")
+	}
+
+	// 4. workspace inspect graph with >1024-byte or control-char query does not mark healthy DB unavailable,
+	// and preserves unavailable status for missing members.
+	healthyMember := filepath.Join(wsRoot, "healthy")
+	healthyDB := filepath.Join(healthyMember, ".trace-brain", "memory.db")
+	if err := os.MkdirAll(filepath.Dir(healthyDB), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(healthyDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Remember(context.Background(), db, "m1", "project", "retry backoff policy note", "manual", 10); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if _, err := run("workspace", "add", "cleanws", healthyMember); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		"retry " + strings.Repeat("x", 1200),
+		"retry\tbackoff\npolicy",
+	} {
+		out, err := run("workspace", "inspect", "graph", "cleanws", query)
+		if err != nil {
+			t.Fatalf("inspect graph failed for query %q: %v", query[:20], err)
+		}
+		var rep struct {
+			Partial bool              `json:"partial"`
+			Sources []workspaceSource `json:"sources"`
+		}
+		if err := json.Unmarshal([]byte(out), &rep); err != nil {
+			t.Fatalf("unmarshal inspect graph: %v (%s)", err, out)
+		}
+		if !rep.Partial || len(rep.Sources) != 2 {
+			t.Fatalf("unexpected inspect graph sources: %+v", rep)
+		}
+		statuses := map[string]string{}
+		for _, s := range rep.Sources {
+			statuses[filepath.Base(filepath.Dir(filepath.Dir(s.Database)))] = s.Status
+		}
+		if statuses["healthy"] != "ready" || statuses["empty-member"] != "unavailable" {
+			t.Fatalf("unexpected source statuses for query %q: %+v", query[:20], rep.Sources)
+		}
+	}
+
+	// 5. Concurrent workspace manifest mutations serialize via file lock without losing members.
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			member := filepath.Join(wsRoot, fmt.Sprintf("concurrent-%d", idx))
+			if err := withWorkspaceManifestLock(filepath.Join(wsDir, "locked.json"), func() error {
+				return os.WriteFile(filepath.Join(wsDir, fmt.Sprintf("touch-%d", idx)), []byte(member), 0o600)
+			}); err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent workspace lock failed: %v", err)
 	}
 }

@@ -141,23 +141,22 @@ func symlink(t *testing.T, target, link string) {
 
 func TestFileURIPath(t *testing.T) {
 	for _, tc := range []struct {
-		separator  rune
-		path, want string
+		separator            rune
+		path, rawQuery, want string
 	}{
-		{'/', "/home/me/notes/memory.db", "/home/me/notes/memory.db"},
-		{'/', `/home/me/back\slash.db`, `/home/me/back\slash.db`},
-		{'\\', `C:\Users\me\memory.db`, "/C:/Users/me/memory.db"},
-		{'\\', `C:/Users/me/memory.db`, "/C:/Users/me/memory.db"},
-		{'\\', `\\server\share\memory.db`, "//server/share/memory.db"},
+		{'/', "/home/me/notes/memory.db", "", "file:///home/me/notes/memory.db"},
+		{'/', `/home/me/back\slash.db`, "", "file:///home/me/back%5Cslash.db"},
+		{'\\', `C:\Users\me\memory.db`, "", "file:///C:/Users/me/memory.db"},
+		{'\\', `C:/Users/me/memory.db`, "", "file:///C:/Users/me/memory.db"},
+		{'\\', `C:\Users\me\a b.db`, "mode=ro", "file:///C:/Users/me/a%20b.db?mode=ro"},
+		{'\\', `\\server\share\memory.db`, "", "file://server/share/memory.db"},
+		{'\\', `\\server\share\a b.db`, "mode=ro", "file://server/share/a%20b.db?mode=ro"},
+		{'\\', `\\?\C:\Users\me\memory.db`, "mode=ro", "file:///C:/Users/me/memory.db?mode=ro"},
+		{'\\', `\\?\UNC\server\share\memory.db`, "mode=ro", "file://server/share/memory.db?mode=ro"},
 	} {
-		if got := uriPath(tc.path, tc.separator); got != tc.want {
-			t.Errorf("uriPath(%q, %q) = %q, want %q", tc.path, tc.separator, got, tc.want)
+		if got := fileURIForSeparator(tc.path, tc.rawQuery, tc.separator); got != tc.want {
+			t.Errorf("fileURIForSeparator(%q, %q, %q) = %q, want %q", tc.path, tc.rawQuery, tc.separator, got, tc.want)
 		}
-	}
-	// A drive letter must end up in the path, never in the authority.
-	windows := url.URL{Scheme: "file", Path: uriPath(`C:\Users\me\a b.db`, '\\'), RawQuery: "mode=ro"}
-	if got, want := windows.String(), "file:///C:/Users/me/a%20b.db?mode=ro"; got != want {
-		t.Errorf("Windows URI = %q, want %q", got, want)
 	}
 }
 
@@ -370,6 +369,79 @@ func TestOpenNoFollowRefusesALinkOutOfTheRoot(t *testing.T) {
 	if f, err := OpenNoFollow(root, "outside.md"); err == nil {
 		f.Close()
 		t.Fatal("followed a link out of the root")
+	}
+}
+
+func TestOpenRegularNoFollowAndOpenAppendNoFollow(t *testing.T) {
+	dir := t.TempDir()
+	reg := filepath.Join(dir, "regular.txt")
+	if err := os.WriteFile(reg, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenRegularNoFollow(reg)
+	if err != nil {
+		t.Fatalf("OpenRegularNoFollow regular file: %v", err)
+	}
+	data, err := io.ReadAll(f)
+	f.Close()
+	if err != nil || string(data) != "hello" {
+		t.Fatalf("read %q: %v", data, err)
+	}
+	if f, err := OpenRegularNoFollow(filepath.Join(dir, "missing.txt")); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			f.Close()
+		}
+		t.Fatalf("missing file: %v, want os.ErrNotExist", err)
+	}
+	if f, err := OpenRegularNoFollow(dir); !errors.Is(err, ErrNotRegularFile) {
+		if err == nil {
+			f.Close()
+		}
+		t.Fatalf("directory: %v, want ErrNotRegularFile", err)
+	}
+	if f, err := OpenAppendNoFollow(dir, 0o600); !errors.Is(err, ErrNotRegularFile) {
+		if err == nil {
+			f.Close()
+		}
+		t.Fatalf("OpenAppendNoFollow directory: %v, want ErrNotRegularFile", err)
+	}
+
+	link := filepath.Join(dir, "link.txt")
+	symlink(t, reg, link)
+	if f, err := OpenRegularNoFollow(link); !errors.Is(err, ErrNotRegularFile) {
+		if err == nil {
+			f.Close()
+		}
+		t.Fatalf("OpenRegularNoFollow symlink: %v, want ErrNotRegularFile", err)
+	}
+	if f, err := OpenAppendNoFollow(link, 0o600); !errors.Is(err, ErrNotRegularFile) {
+		if err == nil {
+			f.Close()
+		}
+		t.Fatalf("OpenAppendNoFollow symlink: %v, want ErrNotRegularFile", err)
+	}
+	danglingTarget := filepath.Join(dir, "dangling-target.txt")
+	dangling := filepath.Join(dir, "dangling.txt")
+	symlink(t, danglingTarget, dangling)
+	if f, err := OpenAppendNoFollow(dangling, 0o600); err == nil {
+		f.Close()
+		t.Fatal("OpenAppendNoFollow followed dangling symlink")
+	}
+	if _, err := os.Lstat(danglingTarget); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("OpenAppendNoFollow created dangling symlink target: %v", err)
+	}
+	appFile := filepath.Join(dir, "append.log")
+	af, err := OpenAppendNoFollow(appFile, 0o600)
+	if err != nil {
+		t.Fatalf("OpenAppendNoFollow new file: %v", err)
+	}
+	if _, err := af.WriteString("line1\n"); err != nil {
+		af.Close()
+		t.Fatal(err)
+	}
+	af.Close()
+	if got, err := os.ReadFile(appFile); err != nil || string(got) != "line1\n" {
+		t.Fatalf("append log: %q %v", got, err)
 	}
 }
 

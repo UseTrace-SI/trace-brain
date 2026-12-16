@@ -150,9 +150,10 @@ directory as an optional argument that defaults to `docs`.
 Each document may yield at most 128 KiB of extracted text. Files with other
 extensions are ignored.
 
-**PDF.** trace-brain runs `pdftotext`, which must be on your `PATH`. Without it, PDF
-files are skipped and counted in `excluded`. The PDF bytes are passed to the tool
-through a temporary file that is removed afterwards. No OCR is performed.
+**PDF.** trace-brain runs `pdftotext -layout -enc UTF-8 - -`, which must be on
+your `PATH`. Without it, PDF files are skipped and counted in `excluded`. The PDF
+bytes are piped directly over standard input so no temporary file is written to
+disk. No OCR is performed.
 
 **DOCX.** Ingestion follows the package's main-document relationship and verifies
 its non-macro Word content type. It extracts the main body's paragraphs and table
@@ -183,8 +184,9 @@ Before any file content is read, the scan excludes:
   `node_modules`, `vendor`; `.env`, `credentials`, `secret` and `secrets` with or
   without an extension (for example `.env.local`, `credentials.json`,
   `secrets.md`); and the `id_rsa` and `id_ed25519` key files;
-- paths that Git ignores, when the directory is inside a Git work tree (the scan
-  also works without Git);
+- paths excluded by Trace's built-in credential/state rules or by the repository's
+  `.traceignore`, and paths that Git ignores when the directory is inside a Git
+  work tree (the scan also works without Git);
 - paths longer than 512 bytes, paths containing `\`, `:` or control characters,
   and paths that themselves look like a secret.
 
@@ -264,10 +266,11 @@ patterns: 2
 [tool_sequence] 2 Read -> Edit
 ```
 
-Prompts are normalized and redacted; only the first 8,192 characters of a prompt and
-of a tool-call record are considered. Each run replaces the stored pattern list in
-the memory database. Patterns are a report, not memories: they are not returned by
-search.
+Prompts are normalized and redacted; only the first 8,192 bytes of a redacted
+prompt are considered, and tool sequences are capped at 64 calls / 1,024 bytes
+(older Trace databases without a `turns.tool_calls` column remain readable). Each
+run replaces the stored pattern list in the memory database. Patterns are a report,
+not memories: they are not returned by search.
 
 ## Memory sources and IDs
 

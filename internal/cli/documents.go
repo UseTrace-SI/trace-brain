@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -182,9 +181,13 @@ func ignoredDocuments(ctx context.Context, root string, paths []string) (map[str
 	if len(output) > 512*1024 {
 		return nil, fmt.Errorf("document ignore response exceeds budget")
 	}
+	pathSet := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		pathSet[p] = true
+	}
 	for _, path := range strings.Split(string(output), "\x00") {
 		if path != "" {
-			if !slices.Contains(paths, path) {
+			if !pathSet[path] {
 				return nil, fmt.Errorf("invalid document ignore response")
 			}
 			ignored[path] = true
@@ -356,10 +359,10 @@ func collectDocuments(ctx context.Context, path string) ([]store.DocumentInput, 
 }
 
 func documentsCmd() *cobra.Command {
-	parent := &cobra.Command{Use: "documents", Short: "Import explicit local text and DOCX body sources with freshness and deletion tracking"}
+	parent := &cobra.Command{Use: "documents", Short: "Import explicit local text, DOCX, PDF, XLSX and PPTX sources with freshness and deletion tracking"}
 	var root, scope string
 	var prune, dryRun bool
-	sync := &cobra.Command{Use: "sync", Args: cobra.NoArgs, Short: "Refresh local text and DOCX body documents without modifying source files", RunE: func(cmd *cobra.Command, _ []string) error {
+	sync := &cobra.Command{Use: "sync", Args: cobra.NoArgs, Short: "Refresh local text, DOCX, PDF, XLSX and PPTX documents without modifying source files", RunE: func(cmd *cobra.Command, _ []string) error {
 		canonical, err := documentRoot(root)
 		if err != nil {
 			return err

@@ -203,3 +203,26 @@ cat
 		t.Fatalf("PDF accepted invalid UTF-8 in output: %v", err)
 	}
 }
+
+func TestXLSXInlinePhoneticSkippedAndSharedStringIndexCapped(t *testing.T) {
+	// 1. Inline string <is><t>visible</t><rPh><t>phonetic</t></rPh></is> must skip <rPh><t>.
+	inlineZip := buildZip(t, map[string]string{
+		"xl/worksheets/sheet1.xml": `<worksheet><sheetData><row><c t="inlineStr"><is><t>Hello</t><rPh sb="0" eb="1"><t>PHONETIC-RUBY</t></rPh></is></c></row></sheetData></worksheet>`,
+	})
+	got, err := XLSX(context.Background(), inlineZip)
+	if err != nil {
+		t.Fatalf("XLSX inline string: %v", err)
+	}
+	if !strings.Contains(got, "Hello") || strings.Contains(got, "PHONETIC-RUBY") {
+		t.Fatalf("XLSX inline string included phonetic text or lost visible text: %q", got)
+	}
+
+	// 2. Oversized cellType=="s" index value must be rejected.
+	hugeIndexZip := buildZip(t, map[string]string{
+		"xl/sharedStrings.xml":     `<sst><si><t>ok</t></si></sst>`,
+		"xl/worksheets/sheet1.xml": `<worksheet><sheetData><row><c t="s"><v>` + strings.Repeat("0", 128) + `</v></c></row></sheetData></worksheet>`,
+	})
+	if _, err := XLSX(context.Background(), hugeIndexZip); err == nil {
+		t.Fatal("XLSX accepted oversized shared string index value")
+	}
+}

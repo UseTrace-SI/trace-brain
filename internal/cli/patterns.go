@@ -53,10 +53,22 @@ func patternsCmd() *cobra.Command {
 		sequenceCounts := map[string]int{}
 		sequenceExample := map[string]string{}
 
-		rows, err := src.QueryContext(ctx, "SELECT COALESCE(prompt, ''), COALESCE(tool_calls, '') FROM turns ORDER BY id, rowid LIMIT 10000")
+		toolCallsExpr := "''"
+		var hasToolCalls int
+		if err := src.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info('turns') WHERE name='tool_calls'").Scan(&hasToolCalls); err != nil {
+			return err
+		}
+		if hasToolCalls > 0 {
+			toolCallsExpr = "COALESCE(tool_calls, '')"
+		}
+		rows, err := src.QueryContext(ctx, "SELECT COALESCE(prompt, ''), "+toolCallsExpr+" FROM turns ORDER BY id, rowid LIMIT 10000")
 		if err != nil {
 			return err
 		}
+		const (
+			maxToolSequenceItems = 64
+			maxToolSequenceBytes = 1024
+		)
 		for rows.Next() {
 			var prompt, toolCalls sql.NullString
 			if err := rows.Scan(&prompt, &toolCalls); err != nil {
@@ -77,6 +89,9 @@ func patternsCmd() *cobra.Command {
 				var calls []toolCallSummary
 				if err := json.Unmarshal([]byte(toolCalls.String), &calls); err == nil {
 					for _, c := range calls {
+						if len(names) >= maxToolSequenceItems {
+							break
+						}
 						if trimmed := red.Text(strings.TrimSpace(c.Name)); trimmed != "" {
 							names = append(names, trimmed)
 						}
@@ -84,7 +99,7 @@ func patternsCmd() *cobra.Command {
 				}
 			}
 			if len(names) > 0 {
-				seq := strings.Join(names, " -> ")
+				seq := redactAndBound(red, strings.Join(names, " -> "), maxToolSequenceBytes)
 				sequenceCounts[seq]++
 				if _, ok := sequenceExample[seq]; !ok {
 					sequenceExample[seq] = seq

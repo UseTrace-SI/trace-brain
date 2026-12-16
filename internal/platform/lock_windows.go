@@ -3,7 +3,6 @@
 package platform
 
 import (
-	"errors"
 	"os"
 	"syscall"
 
@@ -52,8 +51,6 @@ func OpenLockFile(path string) (*os.File, error) {
 	return f, nil
 }
 
-var errNotPlainFile = errors.New("is a link, another reparse point or not a regular file")
-
 // plainFile reports an error unless the open file is a regular file that is
 // not a reparse point. Symbolic links, junctions, mount points and every
 // other kind of reparse point are refused, because the file was opened with
@@ -66,7 +63,7 @@ func plainFile(f *os.File) error {
 	}
 	data, ok := info.Sys().(*syscall.Win32FileAttributeData)
 	if !ok || !info.Mode().IsRegular() || data.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return errNotPlainFile
+		return ErrNotRegularFile
 	}
 	return nil
 }

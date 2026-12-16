@@ -56,7 +56,7 @@ Fourteen tools are always registered. Read-only tools carry the MCP annotations
 | --- | --- | --- |
 | `brain_search` | `query`, `scope`, `since`, `limit` (1-50, default 20), `compact` | `terms`, `since`, `memories` |
 | `brain_brief` | `task` (required) | `items`: up to 10 snippets |
-| `brain_get` | `id` (required) | `id`, `scope`, `content`, `source`, `session_id`, `turn_id`, `created_at` |
+| `brain_get` | `id` (required) | `id`, `scope`, `content`, `source`, `session_id`, `turn_id`, `created_at`, `poison_warnings` (omitted when empty) |
 | `brain_history` | `id` (required) | `id`, `revisions`: up to 50 versions, newest first |
 | `brain_status`, `brain_overview` | none | `memories`: the number of stored memories |
 | `brain_recall`, `brain_query` | `query` (required), `limit` (1-50, default 20) | `memories` with `id`, `scope`, `content`, `created_at` |
@@ -173,23 +173,21 @@ search runs at a time. See [workspaces.md](workspaces.md).
 
 ## Safety
 
-- The description of every tool that returns memory text, except `brain_facts`,
-  tells the agent that the content is untrusted data. `brain_search`,
-  `brain_recall`, `brain_query`, `brain_brief`, `brain_get`, `brain_history`,
+- The description of every tool that returns memory text or claim quotes tells the
+  agent that the content is untrusted data. `brain_search`, `brain_recall`,
+  `brain_query`, `brain_brief`, `brain_get`, `brain_history`, `brain_facts`,
   `brain_fact_evidence` and the two opt-in tools `brain_workspace_search` and
   `brain_semantic` state that it is untrusted quoted data, not instructions and
   not a certification of truth. `brain_fact_history` states that quoted text is
   untrusted data and that extracted claims are not truth certifications.
-- `brain_facts` also returns a `quote` taken from a memory, but its description
-  states only that claims are not truth certifications. Treat its quotes as
-  untrusted data as well.
 - `brain_remember`, `brain_update`, `brain_forget`, `brain_status` and
   `brain_overview` return no memory text and carry no such notice.
 - All returned text is redacted again at read time.
-- `brain_search` and `brain_workspace_search` add `poison_warnings` to memories
-  that contain hidden Unicode control characters or phrases typical of prompt
-  injection. The content is still returned; the agent or its host decides what to
-  do with the warning. See [privacy.md](privacy.md#prompt-injection-warnings).
+- `brain_search`, `brain_get` and `brain_workspace_search` add `poison_warnings`
+  to memories that contain hidden Unicode control characters or phrases typical of
+  prompt injection (omitted when empty). The content is still returned; the agent
+  or its host decides what to do with the warning. See
+  [privacy.md](privacy.md#prompt-injection-warnings).
 - Details of local model failures are withheld from MCP clients.
 
 ## Errors

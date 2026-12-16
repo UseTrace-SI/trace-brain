@@ -4,12 +4,23 @@ import (
 	"context"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type memoryID struct {
 	ID string `json:"id" jsonschema:"memory ID as returned by brain_search or brain_remember"`
+}
+type getOutput struct {
+	ID             string   `json:"id"`
+	Scope          string   `json:"scope"`
+	Content        string   `json:"content"`
+	Source         string   `json:"source"`
+	SessionID      string   `json:"session_id,omitempty"`
+	TurnID         string   `json:"turn_id,omitempty"`
+	CreatedAt      int64    `json:"created_at"`
+	PoisonWarnings []string `json:"poison_warnings,omitempty"`
 }
 type updateInput struct {
 	ID      string `json:"id" jsonschema:"ID of a manual or MCP memory"`
@@ -30,11 +41,23 @@ type historyOutput struct {
 	Revisions []store.Revision `json:"revisions"`
 }
 
-func (s *Server) get(ctx context.Context, _ *mcp.CallToolRequest, in memoryID) (res *mcp.CallToolResult, m store.Memory, err error) {
+func (s *Server) get(ctx context.Context, _ *mcp.CallToolRequest, in memoryID) (res *mcp.CallToolResult, out getOutput, err error) {
 	ctx, finish := withToolDeadline(ctx, "brain_get")
 	defer func() { err = finish(err) }()
-	m, err = store.Get(ctx, s.DB, in.ID)
-	return nil, m, err
+	m, err := store.Get(ctx, s.DB, in.ID)
+	if err != nil {
+		return nil, getOutput{}, err
+	}
+	return nil, getOutput{
+		ID:             m.ID,
+		Scope:          m.Scope,
+		Content:        m.Content,
+		Source:         m.Source,
+		SessionID:      m.SessionID,
+		TurnID:         m.TurnID,
+		CreatedAt:      m.CreatedAt,
+		PoisonWarnings: redact.DetectInjection(m.Content),
+	}, nil
 }
 func (s *Server) update(ctx context.Context, _ *mcp.CallToolRequest, in updateInput) (res *mcp.CallToolResult, out updateOutput, err error) {
 	ctx, finish := withToolDeadline(ctx, "brain_update")

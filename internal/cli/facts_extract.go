@@ -75,10 +75,27 @@ func writeExtractionText(w io.Writer, summary factsSummary) error {
 
 const maxListedQuoteRunes = 160
 
-// readFact re-applies redaction to displayed claim text, like other read paths.
+// readFact re-applies redaction to all displayed claim text fields, like other read paths.
 func readFact(f store.Fact) store.Fact {
 	r := redact.Redactor{}
-	f.Subject, f.Object, f.Quote = r.Text(f.Subject), r.Text(f.Object), r.Text(f.Quote)
+	f.ID = r.Text(f.ID)
+	f.Scope = r.Text(f.Scope)
+	f.Subject = r.Text(f.Subject)
+	f.Predicate = r.Text(f.Predicate)
+	f.Object = r.Text(f.Object)
+	f.EvidenceID = r.Text(f.EvidenceID)
+	f.Extractor = r.Text(f.Extractor)
+	f.ExtractorVersion = r.Text(f.ExtractorVersion)
+	f.Quote = r.Text(f.Quote)
+	f.EvidenceSource = r.Text(f.EvidenceSource)
+	f.EvidenceSessionID = r.Text(f.EvidenceSessionID)
+	f.EvidenceTurnID = r.Text(f.EvidenceTurnID)
+	if f.SupersededBy != nil {
+		s := *f.SupersededBy
+		s.FactID = r.Text(s.FactID)
+		s.EvidenceID = r.Text(s.EvidenceID)
+		f.SupersededBy = &s
+	}
 	return f
 }
 
@@ -179,7 +196,7 @@ func factsListCmd(parent *cobra.Command, scope *string) {
 			result.Facts[i] = readFact(result.Facts[i])
 		}
 		if asJSON {
-			out := map[string]any{"result": result, "known_at": known, "scope": *scope, "history": history, "local_only": true, "source_verified": false}
+			out := map[string]any{"result": result, "known_at": known, "scope": (redact.Redactor{}).Text(*scope), "history": history, "local_only": true, "source_verified": false}
 			if !history {
 				out["at"] = validAt
 			}

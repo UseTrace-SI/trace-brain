@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/UseTrace-SI/trace-brain/internal/ignore"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 	"github.com/UseTrace-SI/trace-brain/internal/version"
@@ -481,8 +482,8 @@ func doctorCmd() *cobra.Command {
 		if legacy, err := store.ListLegacyWebhooks(cmd.Context(), db); err == nil && len(legacy) > 0 {
 			fmt.Fprintf(cmd.OutOrStdout(), "warning: %d webhook(s) stored in the database by an older release are not used; see trace-brain webhook --help\n", len(legacy))
 		}
-		if databaseResolved && filepath.Base(filepath.Dir(dbPath)) == ".trace-brain" && projectRoot != "" {
-			if excluded, _, err := standaloneExcluded(cmd.Context(), projectRoot); err == nil && !excluded {
+		if databaseResolved && filepath.Base(filepath.Dir(dbPath)) == ".trace-brain" && projectRoot != "" && ignore.IsGitRepository(projectRoot) {
+			if excluded, err := standaloneExcluded(cmd.Context(), projectRoot); err == nil && !excluded {
 				fmt.Fprintln(cmd.OutOrStdout(), "git exclude: .trace-brain/ is not excluded; add it to .git/info/exclude")
 			}
 		}

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
@@ -53,7 +54,10 @@ func RegisterWorkspace(server *mcp.Server, sources []workspace.Source) {
 				return nil, out, err
 			}
 			if len(encoded) <= maxWorkspaceResponseBytes || len(out.Memories) == 0 {
-				return nil, out, ctx.Err()
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return nil, out, ctx.Err()
+				}
+				return nil, out, nil
 			}
 			out.ResultTruncated = true
 			out.Memories = out.Memories[:len(out.Memories)-1]

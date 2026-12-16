@@ -126,3 +126,45 @@ func TestFactFieldsAreRedactedAndEvidenceHashCannotIgnoreAnAppendedSuffix(t *tes
 		t.Fatal("secret predicate accepted")
 	}
 }
+
+func TestScanClaimReRedactsAllFactFieldsOnRead(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	secret := "ghp_" + strings.Repeat("Ab12", 9)
+	if _, err := db.Exec(`INSERT INTO memories(id,scope,content,source,session_id,turn_id,created_at) VALUES(?,?,?,?,?,?,?)`,
+		"mem-"+secret, "project", "memory with "+secret, "src-"+secret, "sess-"+secret, "turn-"+secret, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO facts(id,scope,subject,predicate,object,valid_from,valid_to,recorded_at,retracted_at,evidence_id,evidence_hash,is_exclusive) VALUES(?,?,?,?,?,1,NULL,1,NULL,?,?,1)`,
+		"fact-00000000000000000000000000000001", "project", "subj-"+secret, "pred-"+secret, "obj-"+secret, "mem-"+secret, "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO fact_sources(fact_id,extractor,version,quote) VALUES(?,'rules',?,?)`,
+		"fact-00000000000000000000000000000001", "ver-"+secret, "quote-"+secret); err != nil {
+		t.Fatal(err)
+	}
+	res, err := QueryFacts(ctx, db, FactQuery{Scope: "project", At: 10, KnownAt: 10, Limit: 10, IncludeStale: true})
+	if err != nil || len(res.Facts) != 1 {
+		t.Fatalf("QueryFacts: %v %+v", err, res)
+	}
+	f := res.Facts[0]
+	for name, val := range map[string]string{
+		"Subject":           f.Subject,
+		"Predicate":         f.Predicate,
+		"Object":            f.Object,
+		"Quote":             f.Quote,
+		"EvidenceID":        f.EvidenceID,
+		"EvidenceSource":    f.EvidenceSource,
+		"EvidenceSessionID": f.EvidenceSessionID,
+		"EvidenceTurnID":    f.EvidenceTurnID,
+		"ExtractorVersion":  f.ExtractorVersion,
+	} {
+		if strings.Contains(val, secret) || !strings.Contains(val, "⟨redacted:github-token:") {
+			t.Fatalf("Fact.%s leaked or unredacted: %q", name, val)
+		}
+	}
+}

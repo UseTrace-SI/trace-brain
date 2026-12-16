@@ -49,7 +49,10 @@ the following are especially welcome:
   secret.
 - Memory content is handed to agents as untrusted quoted data. Suspicious text is
   flagged, not removed.
-- Anyone who can read the memory database file can read its content, including
-  webhook signing secrets. Protect the file like the repository it describes.
+- Anyone who can read the memory database file can read its redacted content.
+  Webhook registrations and signing secrets are stored separately outside the
+  repository in `$XDG_CONFIG_HOME/trace-brain/webhooks.json` (mode `0600`), so
+  copied or shared databases carry none. Protect both the database file and the
+  webhook registry like the repository they describe.
 
 The details, including the known limits, are in [docs/privacy.md](docs/privacy.md).

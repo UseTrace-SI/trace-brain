@@ -204,18 +204,21 @@ var errDamagedMarkerKey = errors.New("marker key is damaged")
 var permissionBits = runtime.GOOS != "windows"
 
 func readMarkerKey(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
+	f, err := openMarkerKey(path)
+	if err != nil {
+		if errors.Is(err, platform.ErrNotRegularFile) {
+			return nil, fmt.Errorf("marker key %s is not a regular file", path)
+		}
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("marker key %s is not a regular file", path)
 	}
-	f, err := openMarkerKey(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	if permissionBits && info.Mode().Perm()&0077 != 0 {
 		_ = f.Chmod(0600)
 	}
@@ -230,15 +233,16 @@ func readMarkerKey(path string) ([]byte, error) {
 	return key, nil
 }
 
-// openMarkerKey opens the key for reading. On Windows another process that
-// is moving a damaged key aside holds it without sharing for a moment, and the
-// open fails with a sharing violation; it is repeated for up to
-// markerKeyLockWait, so the key is read once the rename is done.
+// openMarkerKey opens the key for reading without following symbolic links.
+// On Windows another process that is moving a damaged key aside holds it
+// without sharing for a moment, and the open fails with a sharing violation;
+// it is repeated for up to markerKeyLockWait, so the key is read once the
+// rename is done.
 func openMarkerKey(path string) (*os.File, error) {
 	deadline := time.Now().Add(markerKeyLockWait)
 	delay := time.Millisecond
 	for {
-		f, err := os.Open(path)
+		f, err := platform.OpenRegularNoFollow(path)
 		if err == nil || !platform.IsSharingViolation(err) || !time.Now().Before(deadline) {
 			return f, err
 		}
@@ -259,10 +263,18 @@ func CheckMarkerKey() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Lstat(path)
+	f, err := platform.OpenRegularNoFollow(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return path, fmt.Errorf("%s is missing; run trace init or start the daemon to create it", path)
 	}
+	if errors.Is(err, platform.ErrNotRegularFile) {
+		return path, fmt.Errorf("%s is not a regular file", path)
+	}
+	if err != nil {
+		return path, fmt.Errorf("%s is not readable: %w", path, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return path, err
 	}
@@ -272,11 +284,6 @@ func CheckMarkerKey() (string, error) {
 	if permissionBits && info.Mode().Perm()&0077 != 0 {
 		return path, fmt.Errorf("%s has mode %04o; want 0600", path, info.Mode().Perm())
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return path, fmt.Errorf("%s is not readable: %w", path, err)
-	}
-	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, 256))
 	if err != nil {
 		return path, fmt.Errorf("reading %s: %w", path, err)

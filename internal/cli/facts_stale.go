@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/UseTrace-SI/trace-brain/internal/platform"
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
@@ -39,6 +40,7 @@ type staleCheckReport struct {
 	Verified     int             `json:"verified"`
 	StaleMissing int             `json:"stale_missing"`
 	Poisoned     int             `json:"poisoned"`
+	Truncated    bool            `json:"truncated,omitempty"`
 	Items        []staleFactItem `json:"items"`
 }
 
@@ -76,8 +78,15 @@ func factsCheckStaleCmd(scope *string) *cobra.Command {
 			fmt.Fprintf(cmd.OutOrStdout(), "checked=%d verified=%d stale_missing=%d poisoned=%d\n", report.Checked, report.Verified, report.StaleMissing, report.Poisoned)
 			for _, item := range report.Items {
 				if item.Status == "stale_missing" || len(item.PoisonWarnings) > 0 {
-					fmt.Fprintf(cmd.OutOrStdout(), "  [%s] %s %s %s (fact=%s)\n", item.Status, item.Subject, item.Predicate, item.Object, item.FactID)
+					if len(item.PoisonWarnings) > 0 {
+						fmt.Fprintf(cmd.OutOrStdout(), "  [%s] %s %s %s (fact=%s warnings=%s)\n", item.Status, item.Subject, item.Predicate, item.Object, item.FactID, strings.Join(item.PoisonWarnings, ","))
+					} else {
+						fmt.Fprintf(cmd.OutOrStdout(), "  [%s] %s %s %s (fact=%s)\n", item.Status, item.Subject, item.Predicate, item.Object, item.FactID)
+					}
 				}
+			}
+			if report.Truncated {
+				fmt.Fprintln(cmd.OutOrStdout(), "(truncated; raise --limit or narrow --scope)")
 			}
 			return nil
 		},
@@ -193,19 +202,67 @@ func checkFactsAgainstGraphForRepo(ctx context.Context, memDB *sql.DB, graphDBPa
 	}
 
 	now := time.Now().UnixMilli()
-	found, err := store.QueryFacts(ctx, memDB, store.FactQuery{
-		Scope:        scope,
-		At:           now,
-		KnownAt:      now,
-		Limit:        limit,
-		IncludeStale: true,
-	})
-	if err != nil {
-		return staleCheckReport{}, err
+	// Query code-linked predicates explicitly so non-code facts cannot crowd
+	// them out of the limit window, while still filling any remaining budget up
+	// to limit with general facts for prompt-injection warnings.
+	facts := make([]store.Fact, 0, limit)
+	seenIDs := map[string]bool{}
+	truncated := false
+	for _, pred := range []string{"defined_in", "referenced_in"} {
+		remaining := limit - len(facts)
+		if remaining <= 0 {
+			break
+		}
+		res, err := store.QueryFacts(ctx, memDB, store.FactQuery{
+			Scope:        scope,
+			Predicate:    pred,
+			At:           now,
+			KnownAt:      now,
+			Limit:        remaining,
+			IncludeStale: true,
+		})
+		if err != nil {
+			return staleCheckReport{}, err
+		}
+		if res.Truncated {
+			truncated = true
+		}
+		for _, f := range res.Facts {
+			if !seenIDs[f.ID] && len(facts) < limit {
+				seenIDs[f.ID] = true
+				facts = append(facts, f)
+			}
+		}
+	}
+	if len(facts) < limit || !truncated {
+		foundAll, err := store.QueryFacts(ctx, memDB, store.FactQuery{
+			Scope:        scope,
+			At:           now,
+			KnownAt:      now,
+			Limit:        limit,
+			IncludeStale: true,
+		})
+		if err != nil {
+			return staleCheckReport{}, err
+		}
+		if foundAll.Truncated {
+			truncated = true
+		}
+		for _, f := range foundAll.Facts {
+			if seenIDs[f.ID] {
+				continue
+			}
+			if len(facts) < limit {
+				seenIDs[f.ID] = true
+				facts = append(facts, f)
+			} else {
+				truncated = true
+			}
+		}
 	}
 
-	report := staleCheckReport{GraphDB: absGraph, Items: []staleFactItem{}}
-	for _, f := range found.Facts {
+	report := staleCheckReport{GraphDB: absGraph, Truncated: truncated, Items: []staleFactItem{}}
+	for _, f := range facts {
 		f = readFact(f)
 		item := staleFactItem{
 			FactID:    f.ID,
@@ -243,11 +300,22 @@ func checkFactsAgainstGraphForRepo(ctx context.Context, memDB *sql.DB, graphDBPa
 	return report, nil
 }
 
+func normalizeExpectedFile(expected string) string {
+	return strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(expected)), "./")
+}
+
+func escapeLikePattern(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
+}
+
 func fileMatchesExpected(file, expected string) bool {
 	if expected == "" {
 		return true
 	}
-	obj := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(expected)), "./")
+	obj := normalizeExpectedFile(expected)
 	norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(file)), "./")
 	return norm == obj || strings.HasSuffix(norm, "/"+obj)
 }
@@ -287,12 +355,21 @@ func containsIdentifier(text, ident string) bool {
 		}
 		start := offset + idx
 		end := start + len(ident)
-		leftOK := start == 0 || !isIdent(rune(text[start-1]))
-		rightOK := end == len(text) || !isIdent(rune(text[end]))
+		leftOK := start == 0
+		if !leftOK {
+			r, _ := utf8.DecodeLastRuneInString(text[:start])
+			leftOK = !isIdent(r)
+		}
+		rightOK := end == len(text)
+		if !rightOK {
+			r, _ := utf8.DecodeRuneInString(text[end:])
+			rightOK = !isIdent(r)
+		}
 		if leftOK && rightOK {
 			return true
 		}
-		offset = start + 1
+		_, size := utf8.DecodeRuneInString(text[start:])
+		offset = start + max(1, size)
 	}
 	return false
 }
@@ -332,15 +409,27 @@ func lookupGraphSymbolFiles(ctx context.Context, gdb *sql.DB, opts graphLookup, 
 		return nil, nil
 	}
 	const maxReturnedFiles = 10
+	const maxScannedSymbolRows = 500
+	expectedNorm := normalizeExpectedFile(expectedFile)
+	expectedEscaped := ""
+	if expectedNorm != "" {
+		expectedEscaped = escapeLikePattern(expectedNorm)
+	}
 	query := "SELECT DISTINCT s.file FROM symbols s WHERE (s.name=? OR s.file=?)"
 	args := []any{symbol, symbol}
 	if opts.repo != "" {
 		query += " AND s.repo=?"
 		args = append(args, opts.repo)
 	}
+	if expectedNorm != "" {
+		query += ` AND (s.file=? OR s.file LIKE '%/' || ? ESCAPE '\')`
+		args = append(args, expectedNorm, expectedEscaped)
+	}
 	query += " ORDER BY s.file"
 	if expectedFile == "" {
 		query += " LIMIT 10"
+	} else {
+		query += fmt.Sprintf(" LIMIT %d", maxScannedSymbolRows)
 	}
 	rows, err := gdb.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -390,7 +479,11 @@ func lookupGraphSymbolFiles(ctx context.Context, gdb *sql.DB, opts graphLookup, 
 		qQuery += " AND s.repo=?"
 		qArgs = append(qArgs, opts.repo)
 	}
-	qQuery += " ORDER BY s.file, s.id"
+	if expectedNorm != "" {
+		qQuery += ` AND (s.file=? OR s.file LIKE '%/' || ? ESCAPE '\')`
+		qArgs = append(qArgs, expectedNorm, expectedEscaped)
+	}
+	qQuery += fmt.Sprintf(" ORDER BY s.file, s.id LIMIT %d", maxScannedSymbolRows)
 	qRows, err := gdb.QueryContext(ctx, qQuery, qArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("querying qualified graph symbols: %w", err)

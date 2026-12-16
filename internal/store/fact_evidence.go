@@ -100,6 +100,9 @@ func GetFactEvidence(ctx context.Context, db *sql.DB, id, scope string, knownAt 
 		value := retracted.Int64
 		result.RetractedAt = &value
 	}
+	r := redact.Redactor{}
+	result.Scope = r.Text(result.Scope)
+	result.EvidenceID = r.Text(result.EvidenceID)
 	result.CurrentEvidenceStale = len(current) > 65536 || factHash(current) != result.EvidenceHash
 	return result, nil
 }

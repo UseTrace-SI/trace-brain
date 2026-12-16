@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -112,10 +114,15 @@ func loadExportedFacts(ctx context.Context, db *sql.DB, scope string, includeSta
 
 	facts := []store.Fact{}
 	truncated := false
+	red := redact.Redactor{}
 	for _, sc := range scopes {
 		res, err := store.ExportFacts(ctx, db, sc, includeStale, now)
 		if err != nil {
-			return nil, false, fmt.Errorf("querying facts for scope %q: %w", sc, err)
+			if scope == "" && errors.Is(err, store.ErrInvalidFactField) {
+				truncated = true
+				continue
+			}
+			return nil, false, fmt.Errorf("querying facts for scope %q: %w", red.Text(sc), err)
 		}
 		truncated = truncated || res.Truncated
 		for _, f := range res.Facts {
@@ -145,6 +152,10 @@ func writeBrainExport(path, content string) error {
 	if _, err := io.WriteString(file, content); err != nil {
 		file.Close()
 		return fmt.Errorf("writing export: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return fmt.Errorf("syncing export: %w", err)
 	}
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("closing export: %w", err)
@@ -297,11 +308,14 @@ func exportCmd() *cobra.Command {
 
 			var rendered string
 			if format == "json" {
-				raw, err := json.MarshalIndent(payload, "", "  ")
-				if err != nil {
+				var buf bytes.Buffer
+				enc := json.NewEncoder(&buf)
+				enc.SetEscapeHTML(false)
+				enc.SetIndent("", "  ")
+				if err := enc.Encode(payload); err != nil {
 					return err
 				}
-				rendered = string(raw) + "\n"
+				rendered = buf.String()
 			} else {
 				rendered = renderBrainMarkdown(payload, wikilinks)
 			}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -63,14 +64,19 @@ type FactResults struct {
 var predicatePattern = regexp.MustCompile(`^[a-z][a-z0-9_.:-]{0,63}$`)
 var factIDPattern = regexp.MustCompile(`^fact-[a-f0-9]{32}$`)
 
+// ErrInvalidFactField reports a fact field (scope, subject, predicate, object
+// or entity) that is empty, contains control characters, is invalid UTF-8 or
+// exceeds its byte budget before or after redaction.
+var ErrInvalidFactField = errors.New("invalid or oversized fact field")
+
 func factText(text string, max int) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" || len(text) > max || !utf8.ValidString(text) || strings.ContainsFunc(text, unicode.IsControl) {
-		return "", fmt.Errorf("invalid or oversized fact field")
+		return "", ErrInvalidFactField
 	}
 	text = (redact.Redactor{}).Text(text)
 	if len(text) > max {
-		return "", fmt.Errorf("redacted fact field exceeds budget")
+		return "", fmt.Errorf("redacted fact field exceeds budget: %w", ErrInvalidFactField)
 	}
 	return text, nil
 }

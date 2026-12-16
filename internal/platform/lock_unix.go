@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -20,13 +21,27 @@ func Unlock(f *os.File) error {
 }
 
 // LockHeld reports whether err, returned by TryLock, means that the lock is
-// held elsewhere, so that trying again later can succeed.
+// held elsewhere or the syscall was interrupted, so trying again later can
+// succeed.
 func LockHeld(err error) bool {
-	return err == syscall.EWOULDBLOCK
+	return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR)
 }
 
 // OpenLockFile opens the file at path for TryLock, creating it with mode
-// 0600. It never follows a symbolic link at path.
+// 0600. It never follows a symbolic link at path and requires a regular file.
 func OpenLockFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, &os.PathError{Op: "open", Path: path, Err: ErrNotRegularFile}
+	}
+	return f, nil
 }

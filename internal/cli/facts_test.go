@@ -159,3 +159,32 @@ func TestFactsCLIQueriesAndTraversesScopedTemporalClaims(t *testing.T) {
 		t.Fatal("claim deletion retained captured evidence", err)
 	}
 }
+
+func TestFactsListAndGraphRedactEchoedScope(t *testing.T) {
+	t.Setenv("TRACE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "memory.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	secret := "ghp_" + strings.Repeat("Mn34", 9)
+	rawScope := "scope-" + secret
+	for _, args := range [][]string{
+		{"facts", "--scope", rawScope, "--json"},
+		{"facts", "graph", "A", "--scope", rawScope},
+	} {
+		var out bytes.Buffer
+		cmd := newRoot()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"--db", path}, args...))
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%v: %v (%s)", args, err, &out)
+		}
+		if strings.Contains(out.String(), secret) || !strings.Contains(out.String(), "⟨redacted:github-token:") {
+			t.Fatalf("%v echoed unredacted scope: %s", args, &out)
+		}
+	}
+}

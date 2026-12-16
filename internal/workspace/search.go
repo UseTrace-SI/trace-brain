@@ -4,11 +4,13 @@ package workspace
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -16,8 +18,15 @@ import (
 	"github.com/UseTrace-SI/trace-brain/internal/store"
 )
 
-const maxDatabases = 16
-const maxPathBytes = 4096
+const (
+	maxDatabases            = 16
+	maxPathBytes            = 4096
+	maxWorkspaceConcurrency = 4
+)
+
+// readWorkspaceSource reads one member database; tests may replace it to
+// simulate slow or timed-out members deterministically.
+var readWorkspaceSource = readSource
 
 var validLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
@@ -132,40 +141,78 @@ func Search(ctx context.Context, sources []Source, query, scope string, limit in
 	if _, err := store.QueryTerms(query); err != nil {
 		return Response{}, err
 	}
-	out := Response{Protocol: 1, Ranking: "all_terms_then_source_rank_then_recency",
-		Sources: make([]SourceStatus, 0, len(sources)), Memories: []Memory{}}
-	now := time.Now()
-	for _, source := range sources {
-		if err := ctx.Err(); err != nil {
-			return Response{}, err
-		}
-		sourceCtx := ctx
-		cancel := func() {}
-		if deadline, ok := ctx.Deadline(); ok {
-			remaining := time.Until(deadline)
-			if remaining > 100*time.Millisecond {
-				perSource := min(800*time.Millisecond, max(150*time.Millisecond, remaining/2))
-				sourceCtx, cancel = context.WithTimeout(ctx, perSource)
-			}
-		} else {
-			sourceCtx, cancel = context.WithTimeout(ctx, 2*time.Second)
-		}
-		results, err := readSource(sourceCtx, source.path, store.SearchOpts{Query: query, Scope: scope, Limit: limit, Now: now})
-		cancel()
-		status := SourceStatus{Database: source.label, Status: "ready"}
-		if err != nil {
-			status.Status = "unavailable"
-			out.Partial = true
-		}
-		out.Sources = append(out.Sources, status)
-		for rank, m := range results {
-			out.Memories = append(out.Memories, Memory{Database: source.label, Rank: rank + 1, MatchedAllTerms: m.MatchedAllTerms,
-				ID: m.ID, Scope: m.Scope, Content: m.Content, ContentTruncated: m.ContentTruncated, Source: m.Source,
-				SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt})
-		}
-	}
 	if err := ctx.Err(); err != nil {
 		return Response{}, err
+	}
+	out := Response{Protocol: 1, Ranking: "all_terms_then_source_rank_then_recency",
+		Sources: make([]SourceStatus, len(sources)), Memories: []Memory{}}
+	if len(sources) == 0 {
+		return out, nil
+	}
+	now := time.Now()
+	perSourceMemories := make([][]Memory, len(sources))
+	readyFlags := make([]bool, len(sources))
+	sem := make(chan struct{}, min(maxWorkspaceConcurrency, len(sources)))
+	var wg sync.WaitGroup
+	for i, source := range sources {
+		wg.Add(1)
+		go func(idx int, src Source) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				out.Sources[idx] = SourceStatus{Database: src.label, Status: "unavailable"}
+				return
+			}
+			if ctx.Err() != nil {
+				out.Sources[idx] = SourceStatus{Database: src.label, Status: "unavailable"}
+				return
+			}
+			sourceCtx := ctx
+			cancel := func() {}
+			if deadline, ok := ctx.Deadline(); ok {
+				remaining := time.Until(deadline)
+				if remaining > 100*time.Millisecond {
+					perSourceTimeout := min(800*time.Millisecond, max(150*time.Millisecond, remaining/2))
+					sourceCtx, cancel = context.WithTimeout(ctx, perSourceTimeout)
+				}
+			} else {
+				sourceCtx, cancel = context.WithTimeout(ctx, 2*time.Second)
+			}
+			results, err := readWorkspaceSource(sourceCtx, src.path, store.SearchOpts{Query: query, Scope: scope, Limit: limit, Now: now})
+			cancel()
+			status := SourceStatus{Database: src.label, Status: "ready"}
+			if err != nil {
+				status.Status = "unavailable"
+			} else {
+				readyFlags[idx] = true
+				mems := make([]Memory, 0, len(results))
+				for rank, m := range results {
+					mems = append(mems, Memory{Database: src.label, Rank: rank + 1, MatchedAllTerms: m.MatchedAllTerms,
+						ID: m.ID, Scope: m.Scope, Content: m.Content, ContentTruncated: m.ContentTruncated, Source: m.Source,
+						SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt})
+				}
+				perSourceMemories[idx] = mems
+			}
+			out.Sources[idx] = status
+		}(i, source)
+	}
+	wg.Wait()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return Response{}, ctx.Err()
+	}
+	readyCount := 0
+	for i := range sources {
+		if readyFlags[i] {
+			readyCount++
+			out.Memories = append(out.Memories, perSourceMemories[i]...)
+		} else {
+			out.Partial = true
+		}
+	}
+	if ctx.Err() != nil && readyCount == 0 {
+		return Response{}, ctx.Err()
 	}
 	// A complete term match is meaningful across corpora. Raw local BM25
 	// magnitudes and their normalized scores are specific to each database.

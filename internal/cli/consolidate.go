@@ -144,7 +144,9 @@ func consolidateRejectCmd() *cobra.Command {
 			return err
 		}
 		defer closeDB(db)
-		if err := store.RejectConsolidation(cmd.Context(), db, args[0], time.Now().UnixMilli()); err != nil {
+		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
+		defer cancel()
+		if err := store.RejectConsolidation(ctx, db, args[0], time.Now().UnixMilli()); err != nil {
 			return err
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"id": args[0], "state": store.ConsolidationRejected})
@@ -254,6 +256,18 @@ func consolidateSynthesizeCmd() *cobra.Command {
 		if limit < 2 || limit > store.MaxSynthesisEvidence {
 			return fmt.Errorf("synthesis limit must be 2–%d", store.MaxSynthesisEvidence)
 		}
+		if err := semantic.ValidateModel(model); err != nil {
+			return err
+		}
+		configured, err := semantic.NewOllama(endpoint)
+		if err != nil {
+			return err
+		}
+		expected := configured.Origin()
+		configured.Close()
+		if err := requireExistingDB(); err != nil {
+			return err
+		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
 		defer cancel()
 		db, err := openDB()
@@ -269,15 +283,6 @@ func consolidateSynthesizeCmd() *cobra.Command {
 		if len(evidence) < 2 {
 			return fmt.Errorf("synthesis needs at least two matching memories, found %d", len(evidence))
 		}
-		if err := semantic.ValidateModel(model); err != nil {
-			return err
-		}
-		configured, err := semantic.NewOllama(endpoint)
-		if err != nil {
-			return err
-		}
-		expected := configured.Origin()
-		configured.Close()
 		provider, err := generatorFactory(endpoint)
 		if err != nil {
 			return err

@@ -7,10 +7,9 @@ trace-brain is versioned together with the Trace bundle: `trace`, `trace-brain` 
 `trace-graph` carry the same version number. Development builds that were
 distributed with the bundle before this file existed are not listed here.
 
-## [Unreleased]
+## [0.0.2] - 2026-12-15
 
-Changes after the 0.0.1 source (`669132a`, pinned in the platform's
-`stack.lock.json` and tagged `v0.0.1`). They are not part of 0.0.1.
+Part of the coordinated `v0.0.2` Trace bundle release.
 
 ### Added
 

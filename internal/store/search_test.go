@@ -262,3 +262,91 @@ func TestSearchDedupIgnoresMarkerDigests(t *testing.T) {
 		t.Fatalf("marker-digest-only duplicates not collapsed (different kinds kept): %v %v", resultIDs(results), err)
 	}
 }
+
+func TestSearchRedactsSecretsAndPrivateBlocksCrossingSnippetBoundary(t *testing.T) {
+	db := searchTestDB(t)
+	token := "ghp_" + strings.Repeat("xY9z", 8)
+	// Place token so it straddles character 2048 when stored raw in SQLite.
+	// The filler must be a non-letter: redact's token() only matches a
+	// credential after a boundary ((?:^|[^A-Za-z])), so a letter-glued
+	// token is deliberately not redacted at all.
+	prefix := "boundarycheck " + strings.Repeat("-", DefaultSnippetChars-len("boundarycheck ")-10)
+	insertMemory(t, db, "raw-token", "project", prefix+token+" after-token", "manual", daysAgo(1))
+	// Place <private>...</private> so opening tag is before 2048 and closing tag is after 2048.
+	privPrefix := "boundaryprivate " + strings.Repeat("b", DefaultSnippetChars-len("boundaryprivate ")-25)
+	insertMemory(t, db, "raw-private", "project", privPrefix+"<private>secret-across-2048-cut</private> trailing", "manual", daysAgo(1))
+
+	results, err := Search(context.Background(), db, SearchOpts{Query: "boundarycheck", Now: searchNow})
+	if err != nil || len(results) != 1 {
+		t.Fatalf("search token: %v %+v", err, results)
+	}
+	if strings.Contains(results[0].Content, "ghp_") || strings.Contains(results[0].Content, "xY9z") {
+		t.Fatalf("search leaked secret crossing 2048 boundary: %q", results[0].Content[max(0, len(results[0].Content)-80):])
+	}
+	if !results[0].ContentTruncated {
+		t.Fatal("expected ContentTruncated=true for boundary token row")
+	}
+	// Ensure no split redaction marker at the tail of the snippet.
+	if open := strings.LastIndex(results[0].Content, "⟨redacted:"); open >= 0 && !strings.Contains(results[0].Content[open:], "⟩") {
+		t.Fatalf("search split redaction marker: %q", results[0].Content[open:])
+	}
+
+	privResults, err := Search(context.Background(), db, SearchOpts{Query: "boundaryprivate", Now: searchNow})
+	if err != nil || len(privResults) != 1 {
+		t.Fatalf("search private: %v %+v", err, privResults)
+	}
+	if strings.Contains(privResults[0].Content, "secret-across-2048-cut") || strings.Contains(privResults[0].Content, "<private>") {
+		t.Fatalf("search leaked <private> block crossing 2048 boundary: %q", privResults[0].Content[max(0, len(privResults[0].Content)-80):])
+	}
+}
+
+func TestTruncateRedactedSnippetNeverSplitsOpeningPrefix(t *testing.T) {
+	marker := "⟨redacted:aws-key:12345678⟩"
+	prefix := "prefix "
+	suffix := " suffix"
+	text := prefix + marker + suffix
+	prefixRunes := len([]rune(prefix))
+	markerRunes := len([]rune(marker))
+	totalRunes := len([]rune(text))
+
+	for maxRunes := 0; maxRunes <= totalRunes; maxRunes++ {
+		got, truncated := truncateRedactedSnippet(text, maxRunes)
+		if maxRunes == totalRunes {
+			if truncated || got != text {
+				t.Fatalf("maxRunes=%d: got (%q, %v), want (%q, false)", maxRunes, got, truncated, text)
+			}
+			continue
+		}
+		if !truncated {
+			t.Fatalf("maxRunes=%d: expected truncated=true", maxRunes)
+		}
+		if maxRunes > prefixRunes && maxRunes < prefixRunes+markerRunes {
+			if got != prefix {
+				t.Fatalf("maxRunes=%d: got %q, want %q (snapped cleanly before marker)", maxRunes, got, prefix)
+			}
+		}
+		if maxRunes >= prefixRunes+markerRunes {
+			if !strings.Contains(got, marker) {
+				t.Fatalf("maxRunes=%d: dropped complete marker: %q", maxRunes, got)
+			}
+		}
+		if strings.Count(got, "⟨") != strings.Count(got, "⟩") {
+			t.Fatalf("maxRunes=%d: emitted broken partial marker %q", maxRunes, got)
+		}
+	}
+
+	// Marker at offset 0: every cut inside the marker snaps cleanly to "".
+	atZero := marker + suffix
+	for maxRunes := 1; maxRunes < markerRunes; maxRunes++ {
+		got, truncated := truncateRedactedSnippet(atZero, maxRunes)
+		if !truncated || got != "" {
+			t.Fatalf("atZero maxRunes=%d: got (%q, %v), want (\"\", true)", maxRunes, got, truncated)
+		}
+	}
+
+	// Ordinary angle bracket that is not a redaction marker stays intact.
+	plain := "abc ⟨plain⟩ xyz"
+	if got, truncated := truncateRedactedSnippet(plain, 6); !truncated || got != "abc ⟨p" {
+		t.Fatalf("plain angle bracket snapped unexpectedly: got (%q, %v), want (\"abc ⟨p\", true)", got, truncated)
+	}
+}
