@@ -18,7 +18,7 @@ func excluded(rel string) bool {
 	if protectedFolded(folded) {
 		return true
 	}
-	// Normalize as SecretPath does: a name written with backslashes or a
+	// Normalize first: a name written with backslashes or a
 	// leading ./ is still the secret file.
 	if strings.ContainsRune(folded, '\\') || strings.HasPrefix(folded, "./") {
 		folded = strings.TrimPrefix(strings.ReplaceAll(folded, "\\", "/"), "./")
