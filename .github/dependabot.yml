@@ -1,10 +1,18 @@
+# One pull request a month for each ecosystem's minor and patch updates. Major
+# versions come separately, so each gets its own review.
 version: 2
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]

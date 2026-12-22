@@ -33,15 +33,10 @@ var secretFiles = []string{".kube/config", ".docker/config.json"}
 // their .pub files.
 var sshKeyPrefixes = []string{"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
 
-func SecretPath(rel string) bool {
-	rel = strings.TrimPrefix(strings.ReplaceAll(rel, "\\", "/"), "./")
-	// Fold case as excluded does: Server.PEM is as secret as server.pem, and
-	// case-insensitive file systems resolve .SSH to .ssh.
-	return secretFolded(foldPath(rel))
-}
-
-// secretFolded is SecretPath for a path foldPath already normalized. Its
-// checks are plain string comparisons: it runs for every path of a scan.
+// secretFolded reports whether a path foldPath already normalized names a
+// secret file: Server.PEM is as secret as server.pem, and case-insensitive file
+// systems resolve .SSH to .ssh. Its checks are plain string comparisons: it
+// runs for every path of a scan.
 func secretFolded(folded string) bool {
 	// Every path element: credential directories, .env files and directories,
 	// SSH keys and PEM/key files, as before.
