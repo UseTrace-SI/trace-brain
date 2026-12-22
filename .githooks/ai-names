@@ -1,0 +1,3 @@
+# shellcheck shell=sh disable=SC2034
+# Sourced by commit-msg and check-commits: what an AI co-author line looks like.
+ai_coauthor='^[[:space:]]*co-authored-by:.*(claude|anthropic|chatgpt|openai|codex|copilot|cursor|gemini|devin|aider|windsurf|factory-droid|opencode|qwen|ampcode)'

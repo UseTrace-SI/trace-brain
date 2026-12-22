@@ -1,0 +1,22 @@
+#!/bin/sh
+# Quick checks of what is about to be committed. CI runs the full ones.
+set -eu
+fail=0
+if git diff --cached --check | grep 'leftover conflict marker'; then
+	echo 'pre-commit: resolve the conflicts above.' >&2
+	fail=1
+fi
+# Added lines only, so removing a key is always possible.
+if git diff --cached -U0 --no-color | grep -E '^\+' | grep -qE -e '-----BEGIN ([A-Z]+ )*PRIVATE KEY-----$'; then
+	echo 'pre-commit: this adds a private key.' >&2
+	fail=1
+fi
+unformatted=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go' | while IFS= read -r file; do
+	# Check the staged version, which may differ from the file on disk.
+	[ -z "$(git show ":$file" | gofmt -l)" ] || printf '%s\n' "$file"
+done)
+if [ -n "$unformatted" ]; then
+	printf 'pre-commit: run gofmt -w on:\n%s\n' "$unformatted" >&2
+	fail=1
+fi
+exit $fail

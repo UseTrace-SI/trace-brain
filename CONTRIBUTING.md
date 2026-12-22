@@ -100,6 +100,10 @@ Notes:
 
 - Write short, imperative commit subjects with a type or package prefix, as the
   history does, for example `fix(store): ...`, `feat(cli): ...` or `docs: ...`.
+- Turn on the Git hooks once per clone with `git config core.hooksPath .githooks`.
+  They check formatting and private keys before a commit, and lint before a
+  push. AI tools are not credited as co-authors: the hooks remove such lines
+  and CI refuses them.
 - Keep a pull request to one topic, describe what changed and how you verified it,
   and include the commands you ran.
 - Contributions are accepted under the project's [Apache-2.0](LICENSE) license, as
