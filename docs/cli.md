@@ -142,7 +142,7 @@ patterns: 2
 | `get <id>` | Print one memory as JSON: `id`, `scope`, `content`, `source`, `session_id`, `turn_id`, `created_at`. |
 | `update <id> <content> [--scope S]` | Replace the content of a manual or MCP memory and keep the previous text as a revision. An empty `--scope` keeps the current scope. |
 | `history <id>` | Print up to 50 revisions as JSON, newest first, each capped at 2,048 characters. |
-| `forget <id>` | Delete a memory with its revisions, vectors and import links. The source history is not modified. |
+| `forget <id>` | Delete a memory with its revisions, vectors, facts, import links and the [consolidation proposals](consolidation.md#the-review-queue) that refer to it. The source history is not modified. |
 | `verify <id>` | Check whether the Trace sessions or turns a memory came from still exist. |
 
 Examples:

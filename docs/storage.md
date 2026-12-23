@@ -49,6 +49,7 @@ etc.). Commands that only read (`status`, `overview`, `dash`, `recall`, `query`,
 | `memory.db` | The database: memories, the keyword index, revisions, import links, facts, captured evidence, learned vectors, document records, patterns and the consolidation review queue (webhooks are stored separately in user config `webhooks.json`) |
 | `memory.db-wal`, `memory.db-shm` | SQLite write-ahead log files, present while the database is in use |
 | `viz.html` | Written beside the database by `trace-brain viz` |
+| `memory.db.import.lock` | Locked while Trace history is imported; empty, and left in place afterwards |
 | `memory.db.watch.lock`, `.watch.pid`, `.watch.log`, `.watch.stop`, `.watch.ack` | Watcher state, see [ingest.md](ingest.md#watching) |
 | `.trace-brain/workspaces/<name>.json` | Workspace manifests, under the resolved project root (Git root when inside Git, else working directory) |
 | `$XDG_CONFIG_HOME/trace-brain/webhooks.json` (or OS user config dir) | Private user-level webhook registry (mode `0600`), keyed by canonical database path |
@@ -122,9 +123,11 @@ How upgrades work:
 - The database uses SQLite's write-ahead log. Writers start their transaction in
   IMMEDIATE mode and wait up to 30 seconds for the lock; commands that only read
   wait up to 2 seconds.
-- Writers reserve the write transaction before they read import fingerprints, so
-  concurrent manual saves and daemon refreshes wait for one another instead of
-  failing with a stale-snapshot lock.
+- An import reads, redacts and compares the Trace history without a write
+  transaction, and stores what changed in short ones. Each of these reads the import
+  fingerprints again before it writes. A manual save waits for one batch at most.
+- One import at a time writes to a database, guarded by `memory.db.import.lock`.
+  Another one waits up to 30 seconds and then fails.
 - Concurrent first opens retry the short initialization that enables the
   write-ahead log.
 - A writing process uses a small connection pool, so a long learned scan cannot

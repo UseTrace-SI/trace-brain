@@ -90,8 +90,9 @@ each other.
 `brain_remember` stores a note with the source `mcp`. Content is redacted before
 storage and limited to 64 KiB after redaction. `brain_update` only revises manual
 and MCP notes; memories imported from Trace history or documents are owned by their
-source. `brain_forget` deletes the memory with its revisions, embeddings, facts and
-import links. The Trace history is not changed, so a later refresh can import a
+source. `brain_forget` deletes the memory with its revisions, embeddings, facts,
+import links and the [consolidation proposals](consolidation.md#the-review-queue)
+that refer to it. The Trace history is not changed, so a later refresh can import a
 derived memory again.
 
 ### Facts

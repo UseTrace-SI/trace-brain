@@ -1,0 +1,6 @@
+#!/bin/sh
+# Remove lines that credit an AI tool as co-author.
+set -eu
+. "$(dirname "$0")/ai-names"
+clean=$(grep -viE "$ai_coauthor" "$1" || true)
+printf '%s\n' "$clean" >"$1"

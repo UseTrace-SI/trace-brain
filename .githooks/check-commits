@@ -1,0 +1,10 @@
+#!/bin/sh
+# Fail when a commit in the given range credits an AI tool as co-author.
+# Usage: check-commits <git log range...>, such as origin/main..HEAD
+set -eu
+. "$(dirname "$0")/ai-names"
+bad=$(git log --format='%h %s' -E -i --grep="$ai_coauthor" "$@")
+[ -z "$bad" ] && exit 0
+printf 'These commits name an AI co-author:\n%s\n' "$bad" >&2
+echo 'Remove the Co-Authored-By line with git commit --amend or git rebase -i.' >&2
+exit 1

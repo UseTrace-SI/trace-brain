@@ -100,16 +100,20 @@ func Update(ctx context.Context, db *sql.DB, id, scope, content string, at int64
 }
 
 // Forget deletes the content and all derivative local copies, including prior
-// revisions, import fingerprints, embeddings and the FTS entry. A later source
-// refresh can reimport a derived memory if its source still exists.
+// revisions, import fingerprints, embeddings, the FTS entry and the
+// consolidation proposals that quote it. A later source refresh can reimport a
+// derived memory if its source still exists.
 func Forget(ctx context.Context, db *sql.DB, id string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var exists int
-	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM memories WHERE id=?", id).Scan(&exists); err != nil {
+	var content, session string
+	if err := tx.QueryRowContext(ctx, "SELECT content,COALESCE(session_id,'') FROM memories WHERE id=?", id).Scan(&content, &session); err != nil {
+		return err
+	}
+	if err := forgetConsolidation(ctx, tx, id, content, session); err != nil {
 		return err
 	}
 	for _, table := range []string{"memory_revisions", "memory_imports", "embeddings", "semantic_embeddings"} {

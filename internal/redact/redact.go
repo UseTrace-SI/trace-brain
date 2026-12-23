@@ -36,12 +36,42 @@ var patterns = []struct {
 	{"azure-client-secret", token(`[A-Za-z0-9_~.]{3}[0-9]Q~[A-Za-z0-9_~.-]{31,34}`)},
 	{"atlassian-token", token(`ATATT3[A-Za-z0-9_=-]{180,}`)},
 	{"trace-token", token(`trace_[A-Za-z0-9_-]{43}`)},
-	{"url-password", regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@]*:[^\s@/]+@`)},
+	// An unescaped "@" in the password: it ends at the last one before the path.
+	{"url-password", regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@]*:[^\s@/]+@(?:[^\s/@"'<>,;)]*@)*`)},
+	// An unescaped "/" in it, where a port and a path are not meant.
+	{"url-password", regexp.MustCompile(`\b(?:[Pp]ostgres(?:ql)?|[Mm]ysql|[Mm]ariadb|[Mm]ongodb(?:\+srv)?|[Rr]ediss?|[Aa]mqps?|[Mm]ssql|[Ss]qlserver|[Cc]lickhouse|[Ss]?[Ff]tp|[Ss]mtps?)://[^\s:/@"']{0,256}:[0-9]*[^\s@"'<>/0-9][^\s@"'<>]*@`)},
 	// An HTTP Authorization header value: the scheme and an RFC 6750 token
 	// (Basic credentials are base64, a subset). The credential needs a digit
 	// or 16 characters, so a word after the scheme ("an Authorization: Bearer
 	// token header", "Bearer authentication") is left alone.
 	{"auth-header", regexp.MustCompile(`\b(?:[Aa]uthorization|AUTHORIZATION)["']?\s*(?:=>|[:=,])\s*["']?(?i:bearer|basic|token)[ \t]+(?:[A-Za-z._~+/-]*[0-9][A-Za-z0-9._~+/-]*|[A-Za-z0-9._~+/-]{16,})=*`)},
+	{"google-token", token(`GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}`)},
+	{"docker-token", token(`dckr_(?:pat|oat)_[A-Za-z0-9_-]{20,}`)},
+	{"xai-key", token(`xai-[A-Za-z0-9]{32,}`)},
+	{"groq-key", token(`gsk_[A-Za-z0-9]{32,}`)},
+	{"linear-key", token(`lin_(?:api|oauth)_[A-Za-z0-9]{32,}`)},
+	{"vault-token", token(`hv[sbr]\.[A-Za-z0-9_-]{24,}`)},
+	{"age-key", token(`AGE-SECRET-KEY-1[0-9A-Z]{50,}`)},
+	{"notion-token", token(`ntn_[A-Za-z0-9]{40,}`)},
+	{"supabase-token", token(`sbp_[a-f0-9]{40}`)},
+	{"databricks-token", token(`dapi[a-f0-9]{32}`)},
+	{"telegram-token", token(`[0-9]{8,10}:AA[A-Za-z0-9_-]{33}`)},
+	{"discord-token", token(`[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,45}|https://(?:[a-z]+\.)?discord(?:app)?\.com/api/webhooks/[0-9]{15,20}/[A-Za-z0-9_-]{40,}`)},
+	// The names, flags and headers below say that their value (submatch s) is a
+	// credential. A variable reference, a path or a plain word is left alone.
+	{"azure-sas-token", regexp.MustCompile(`[?&]sig=(?P<s>[A-Za-z0-9%+/=_-]{40,})`)},
+	{"auth-header", regexp.MustCompile(`\b(?:[Aa]uthorization|AUTHORIZATION)["']?[ \t]*[:=][ \t]*["']?(?:[Aa]pi-?[Kk]ey|APIKEY|[Bb]ot)[ \t]+(?P<s>[A-Za-z._~+/-]{0,512}[0-9][A-Za-z0-9._~+/=-]*|[A-Za-z._~+/=-]{16,})`)},
+	{"cookie-secret", regexp.MustCompile(`\b(?:[Ss]et-)?[Cc]ookie:[ \t]*(?P<s>[^\s=;"'⟨]{1,128}=[^"'\r\n]{8,})`)},
+	{"flag-password", regexp.MustCompile(`--(?:[a-z0-9]{1,20}-){0,3}(?:password|passwd|passphrase|pass|secret|token|api-key|access-key)[ \t]+(?P<s>[A-Za-z]{3,64}[0-9!#%^*+@~][^\s"'` + "`" + `;|&<>⟨]*|[A-Za-z]{0,2}[0-9!#%^*+@~][^\s"'` + "`" + `;|&<>⟨]{3,})`)},
+	{"flag-password", regexp.MustCompile(`--(?:[a-z0-9]{1,20}-){0,3}(?:password|passwd|passphrase|pass|secret|token|api-key|access-key)[ \t]+["'](?P<s>[^"'\n$<⟨][^"'\n]*)["']`)},
+	{"curl-password", regexp.MustCompile(`\bcurl\b[^\n|;&]{0,512}?[ \t](?:-u|--user)[ =]?["']?[^\s:"'$⟨]{1,128}:(?P<s>[^\s"'$⟨][^\s"']*)`)},
+	{"mysql-password", regexp.MustCompile(`\bmysql(?:dump|admin)?\b[^\n|;&]{0,512}?[ \t]-p(?P<s>[^\s"'$⟨-][^\s"']*)`)},
+	{"netrc-password", regexp.MustCompile(`\bmachine[ \t\n]+[^\s]{1,256}[ \t\n]+login[ \t\n]+[^\s]{1,256}[ \t\n]+password[ \t\n]+(?P<s>[^\s⟨][^\s]*)`)},
+	{"xml-password", regexp.MustCompile(`<(?:[Pp]assword|[Pp]asswd|[Ss]ecret|[Tt]oken|[Aa]pi[Kk]ey)>(?P<s>[^<⟨\n]+)</`)},
+	{"connection-password", regexp.MustCompile(`;[ \t]*(?:[Pp]wd|PWD)=(?P<s>[^;"'\s$⟨]+)`)},
+	{"phrase-password", regexp.MustCompile(`(?:^|[^A-Za-z])(?:[Pp]assphrase|PASSPHRASE)["']?[ \t]*[:=][ \t]*["']?(?P<s>[^\s"'$<⟨:=][^"'\r\n,;]*)`)},
+	{"variable-password", regexp.MustCompile(`(?:^|[^A-Za-z0-9_])[A-Z0-9_]{0,64}_(?:PASS|PWD|CREDENTIAL)["']?[ \t]*[:=][ \t]*(?P<s>[0-9]*[^\s0-9"',;/$({\[<⟨\\=][^\s"',;]*)`)},
+	{"variable-password", regexp.MustCompile(`(?:^|[^A-Za-z0-9_])[A-Za-z0-9_]{0,64}_(?:PASS|PWD|CREDENTIAL|pass|pwd|credential)["']?[ \t]*(?::=|=>|[:=])[ \t]*["'](?P<s>[^"'\n$/<⟨][^"'\n]*)["']`)},
 }
 
 // token compiles a credential pattern that must not continue a word: it may
@@ -87,6 +117,28 @@ var patternHints = map[string][]string{
 	"trace-token":         {"trace_"},
 	"url-password":        {"://"},
 	"auth-header":         {"uthorization", "UTHORIZATION"},
+	"google-token":        {"GOCSPX-", "ya29."},
+	"docker-token":        {"dckr_"},
+	"xai-key":             {"xai-"},
+	"groq-key":            {"gsk_"},
+	"linear-key":          {"lin_"},
+	"vault-token":         {"hvs.", "hvb.", "hvr."},
+	"age-key":             {"AGE-SECRET-KEY-1"},
+	"notion-token":        {"ntn_"},
+	"supabase-token":      {"sbp_"},
+	"databricks-token":    {"dapi"},
+	"telegram-token":      {":AA"},
+	"discord-token":       {"iscord", "ISCORD"},
+	"azure-sas-token":     {"sig="},
+	"cookie-secret":       {"ookie:"},
+	"flag-password":       {"--"},
+	"curl-password":       {"curl"},
+	"mysql-password":      {"mysql"},
+	"netrc-password":      {"machine"},
+	"xml-password":        {"</"},
+	"connection-password": {"wd=", "WD="},
+	"phrase-password":     {"assphrase", "ASSPHRASE"},
+	"variable-password":   {"_PASS", "_PWD", "_CREDENTIAL", "_pass", "_pwd", "_credential"},
 }
 
 // envValue matches a secret-like name, an assignment or comparison operator
@@ -129,6 +181,17 @@ func (r Redactor) text(s string, preserveLines bool) string {
 			continue
 		}
 		s = replaceMatches(p.rx, s, p.kind, preserveLines)
+		if p.kind == "curl-password" || p.kind == "mysql-password" {
+			// The match starts at the command's name, so each reading finds
+			// one password of a command that carries several.
+			for i := 0; i < maxEnvPasses; i++ {
+				next := replaceMatches(p.rx, s, p.kind, preserveLines)
+				if next == s {
+					break
+				}
+				s = next
+			}
+		}
 	}
 	context := hasKeyContext(s)
 	if context {

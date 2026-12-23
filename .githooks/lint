@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lint run by pre-push; CI runs the same tools and the tests.
+set -eu
+go vet ./...
+if command -v staticcheck >/dev/null; then staticcheck ./...; else echo 'pre-push: staticcheck is not installed; CI runs it.' >&2; fi

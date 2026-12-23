@@ -64,6 +64,13 @@ Each proposal also has a deterministic key over its inputs. A scan never queues
 the same key twice, including after a rejection or an undo, so rejected ideas
 do not come back on every run.
 
+[`forget`](cli.md) also removes the memory's text from the queue. It deletes every
+proposal, decided ones included, that refers to the memory or to one of its
+claims, together with their undo records and with the duplicates that were merged
+into the memory. A note that an applied proposal created from the memory is a
+memory of its own and stays until it is forgotten itself. An applied supersession
+keeps its undo when only the newer claim is gone, but no longer shows the claims.
+
 ## Deterministic scan rules
 
 `consolidate scan` reads local rows only and never calls a model.

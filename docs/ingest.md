@@ -30,9 +30,13 @@ and `refresh` open that database read-only and store:
 Each imported memory has the source `trace-import` and keeps its `session_id` and
 `turn_id`, so search results can be traced back to the recorded turn.
 
-- **Idempotent.** The import runs in one transaction. Repeating it updates the same
-  source entities and creates no new memories.
-- **Deletions follow the source.** A refresh removes imported memories whose source
+- **Idempotent.** Repeating an import updates the same source entities and creates
+  no new memories. With nothing changed it writes nothing.
+- **In batches.** Changed entities are stored up to 32 at a time, so a note saved
+  meanwhile waits for one batch and not for the whole import. An import that is
+  interrupted keeps what it stored. The next one stores what is missing first, then
+  compares the rest. Until then, searches see a part of the history.
+- **Deletions follow the source.** Once it has read the whole source, a refresh removes imported memories whose source
   session or turn was deleted. Manual and MCP notes are never removed by a refresh.
 - **Bounded.** Turn text is redacted before it is cut. A turn that exceeds the
   64 KiB memory budget keeps its beginning and end around an explicit
