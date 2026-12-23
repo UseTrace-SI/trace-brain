@@ -178,7 +178,7 @@ object instead of replacing the file.
 | `brain_remember` | Save a note |
 | `brain_update` | Revise a manual or MCP note, keeping the previous text |
 | `brain_history` | Up to 50 earlier versions of a memory |
-| `brain_forget` | Delete a memory with its revisions, vectors, facts and import links |
+| `brain_forget` | Delete a memory with its revisions, vectors, facts, import links and consolidation proposals |
 | `brain_facts` | Evidence-linked claims valid at a given time |
 | `brain_fact_history` | Every claim about one subject, including superseded values |
 | `brain_fact_evidence` | The evidence captured when a claim was asserted |
