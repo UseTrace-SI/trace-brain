@@ -7,6 +7,23 @@ trace-brain is versioned together with the Trace bundle: `trace`, `trace-brain` 
 `trace-graph` carry the same version number. Development builds that were
 distributed with the bundle before this file existed are not listed here.
 
+## [Unreleased]
+
+### Fixed
+
+- **More credential formats are masked**, the same ones as in the Trace CLI.
+- **Saving a note while history is imported.** `setup` and `refresh` held the
+  database's write lock from before the first turn was read to after the last one
+  was stored, even when nothing had changed. On a long history `brain_remember` and
+  other writers timed out for that whole time. An import now takes the lock only to
+  store a batch of up to 32 changed entries, and not at all when nothing changed.
+  An interrupted import keeps what it stored. The next one starts with what is
+  still missing, so a first import that needs more than Trace's one-minute limit
+  is completed by later refreshes.
+- **`forget` left the text in the consolidation queue.** Proposals, their undo
+  records and the duplicates merged into a note still held its content. They are
+  deleted with it.
+
 ## [0.0.2] - 2026-12-15
 
 Part of the coordinated `v0.0.2` Trace bundle release.

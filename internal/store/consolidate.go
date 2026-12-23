@@ -939,6 +939,86 @@ func RejectConsolidation(ctx context.Context, db *sql.DB, id string, at int64) e
 	return nil
 }
 
+// forgetConsolidation removes the text of a memory that is about to be deleted
+// from the queue, in every state. The payload and the output ID name every
+// memory that a summary or an undo record can quote. A proposal that refers to
+// the memory or to one of its claims is deleted, and so are those of a
+// duplicate that was merged into it. Only a retraction of another memory's
+// claim stays, without the text, because it can still be undone.
+func forgetConsolidation(ctx context.Context, tx *sql.Tx, id, content, session string) error {
+	type proposal struct {
+		id, kind, state, output string
+		payload                 ConsolidationPayload
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,kind,state,COALESCE(output_id,''),payload FROM consolidation")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var proposals []proposal
+	for rows.Next() {
+		var p proposal
+		var payload string
+		if err := rows.Scan(&p.id, &p.kind, &p.state, &p.output, &payload); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(payload), &p.payload); err != nil {
+			return fmt.Errorf("reading consolidation payload: %w", err)
+		}
+		proposals = append(proposals, p)
+	}
+	if err := rows.Err(); err != nil || len(proposals) == 0 {
+		return err
+	}
+	gone := map[string]bool{id: true} // memories, and the claims they are evidence of
+	claims, err := tx.QueryContext(ctx, "SELECT id FROM facts WHERE evidence_id=?", id)
+	if err != nil {
+		return err
+	}
+	defer claims.Close()
+	for claims.Next() {
+		var claim string
+		if err := claims.Scan(&claim); err != nil {
+			return err
+		}
+		gone[claim] = true
+	}
+	if err := claims.Err(); err != nil {
+		return err
+	}
+	for again := true; again; {
+		again = false
+		for i, p := range proposals {
+			// A lesson lists only some of the turns that state it.
+			refers := gone[p.output] || p.kind == ConsolidationDistill && p.payload.SessionID == session && strings.Contains(content, p.payload.Note)
+			for _, name := range append([]string{p.payload.CanonicalID, p.payload.DuplicateID, p.payload.OlderFactID, p.payload.NewerFactID},
+				append(p.payload.Evidence, p.payload.MemoryIDs...)...) {
+				refers = refers || gone[name]
+			}
+			if !refers || p.id == "" {
+				continue
+			}
+			proposals[i].id = "" // done
+			if p.kind == ConsolidationSupersede && p.state == ConsolidationApplied && !gone[p.payload.OlderFactID] {
+				if _, err := tx.ExecContext(ctx, "UPDATE consolidation SET summary=? WHERE id=?",
+					fmt.Sprintf("retract fact %s in favor of fact %s, whose memory was forgotten", p.payload.OlderFactID, p.payload.NewerFactID), p.id); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, "DELETE FROM consolidation WHERE id=?", p.id); err != nil {
+				return err
+			}
+			// The duplicate of an applied merge exists only in the undo
+			// record. Other notes may have been merged into it before.
+			if p.kind == ConsolidationMerge && p.state == ConsolidationApplied && !gone[p.payload.DuplicateID] {
+				gone[p.payload.DuplicateID], again = true, true
+			}
+		}
+	}
+	return nil
+}
+
 // UndoConsolidation reverses an applied proposal. A merge restores the
 // duplicate note with its revisions and claims, a supersede reopens the claim,
 // and a synthesis or distillation removes the note it created.

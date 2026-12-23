@@ -339,3 +339,178 @@ VALUES(?,?,?,?,?,?,?,?,?,?)`, id, "raw-legacy-secret", ConsolidationDistill, Con
 		t.Fatalf("ConsolidationUndoRecord leaked secret: %s", undoJSON)
 	}
 }
+
+// consolidationText joins every stored column of the queue.
+func consolidationText(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var text sql.NullString
+	if err := db.QueryRow("SELECT group_concat(dedupe_key||summary||payload||COALESCE(output_id,'')||COALESCE(undo,'')) FROM consolidation").Scan(&text); err != nil {
+		t.Fatal(err)
+	}
+	return text.String
+}
+
+func forgetNote(t *testing.T, db *sql.DB, id string) {
+	t.Helper()
+	if err := Forget(context.Background(), db, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func decide(t *testing.T, db *sql.DB, id, state string) {
+	t.Helper()
+	ctx := context.Background()
+	var err error
+	switch state {
+	case ConsolidationRejected:
+		err = RejectConsolidation(ctx, db, id, 500)
+	case ConsolidationApplied, ConsolidationUndone:
+		if _, err = ApplyConsolidation(ctx, db, id, 500); err == nil && state == ConsolidationUndone {
+			err = UndoConsolidation(ctx, db, id, 600)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestForgetRemovesMergeProposals(t *testing.T) {
+	ctx := context.Background()
+	for _, state := range []string{ConsolidationPending, ConsolidationApplied, ConsolidationRejected, ConsolidationUndone} {
+		t.Run(state, func(t *testing.T) {
+			db := consolidationDB(t)
+			seedNote(t, db, "mem-a", "Zanzibar disputes invoice 4471.", 100)
+			seedNote(t, db, "mem-b", "Zanzibar disputes invoice 4471.", 200)
+			seedNote(t, db, "mem-c", "We use Vitest for tests.", 100)
+			seedNote(t, db, "mem-d", "We use Vitest for tests.", 200)
+			if scan, err := ScanConsolidation(ctx, db, 400); err != nil || scan.Merges != 2 {
+				t.Fatalf("scan: %+v %v", scan, err)
+			}
+			other := ""
+			for _, proposal := range pendingProposals(t, db) {
+				if !strings.Contains(proposal.Summary, "Zanzibar") {
+					other = proposal.ID
+				}
+				decide(t, db, proposal.ID, state)
+			}
+			forgetNote(t, db, "mem-a")
+			if text := consolidationText(t, db); strings.Contains(text, "Zanzibar") || strings.Contains(text, "mem-a") {
+				t.Errorf("the queue still holds the forgotten note: %s", text)
+			}
+			// The other proposal is untouched.
+			if entry, err := GetConsolidation(ctx, db, other); err != nil || entry.State != state || !strings.Contains(entry.Summary, "Vitest") {
+				t.Errorf("another note's proposal: %+v %v", entry, err)
+			}
+			if state == ConsolidationApplied {
+				if err := UndoConsolidation(ctx, db, other, 700); err != nil {
+					t.Errorf("another note's merge cannot be undone: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// A note that was merged into a note that was itself merged exists only in
+// two undo records, and only one of them names the surviving note.
+func TestForgetRemovesChainsOfMerges(t *testing.T) {
+	ctx := context.Background()
+	db := consolidationDB(t)
+	merge := func() {
+		t.Helper()
+		if _, err := ScanConsolidation(ctx, db, 400); err != nil {
+			t.Fatal(err)
+		}
+		pending := pendingProposals(t, db)
+		if len(pending) != 1 {
+			t.Fatalf("pending: %+v", pending)
+		}
+		decide(t, db, pending[0].ID, ConsolidationApplied)
+	}
+	seedNote(t, db, "mem-b", "Zanzibar disputes invoice 4471.", 200)
+	seedNote(t, db, "mem-c", "zanzibar disputes invoice 4471.", 300)
+	merge()
+	seedNote(t, db, "mem-a", "Zanzibar disputes invoice 4471.", 100)
+	merge()
+	forgetNote(t, db, "mem-a")
+	if text := consolidationText(t, db); text != "" {
+		t.Errorf("the queue still holds the forgotten note: %s", text)
+	}
+}
+
+func TestForgetRemovesProposalsDerivedFromTheMemory(t *testing.T) {
+	ctx := context.Background()
+	t.Run("synthesis", func(t *testing.T) {
+		for _, forgotten := range []string{"evidence", "output"} {
+			db := consolidationDB(t)
+			seedNote(t, db, "mem-a", "Zanzibar disputes invoice 4471.", 100)
+			seedNote(t, db, "mem-b", "We use Vitest for tests.", 100)
+			entry, _, err := QueueSynthesis(ctx, db, "Zanzibar is a difficult customer.", []string{"mem-a", "mem-b"}, "project", "model", "digest", 300)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept, _, err := QueueSynthesis(ctx, db, "Vitest runs the tests.", []string{"mem-b"}, "project", "model", "digest", 300)
+			if err != nil {
+				t.Fatal(err)
+			}
+			applied, err := ApplyConsolidation(ctx, db, entry.ID, 400)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if forgotten == "evidence" {
+				forgetNote(t, db, "mem-a")
+			} else {
+				forgetNote(t, db, applied.OutputID)
+			}
+			if text := consolidationText(t, db); strings.Contains(text, "Zanzibar") || !strings.Contains(text, "Vitest") {
+				t.Errorf("after the %s was forgotten: %s", forgotten, text)
+			}
+			decide(t, db, kept.ID, ConsolidationApplied)
+		}
+	})
+	t.Run("distillation", func(t *testing.T) {
+		db := consolidationDB(t)
+		seedTurn(t, db, "turn-a", "s1", "t1", "We decided to use Postgres for the ledger.", 100)
+		seedTurn(t, db, "turn-b", "s2", "t2", "We decided to use Redis for the queue.", 100)
+		if scan, err := ScanSessionDistillation(ctx, db, "", 10, 200); err != nil || scan.Queued != 2 {
+			t.Fatalf("scan: %+v %v", scan, err)
+		}
+		forgetNote(t, db, "turn-a")
+		if text := consolidationText(t, db); strings.Contains(text, "ostgres") || !strings.Contains(text, "edis") {
+			t.Errorf("after the turn was forgotten: %s", text)
+		}
+	})
+}
+
+func TestForgetRemovesClaimsFromProposals(t *testing.T) {
+	ctx := context.Background()
+	for forgotten, kept := range map[string]bool{"mem-older": false, "mem-newer": true} {
+		db := consolidationDB(t)
+		seedNote(t, db, "mem-older", "The ledger uses Postgres.", 100)
+		seedNote(t, db, "mem-newer", "The ledger uses Zanzibar.", 200)
+		// As above, an older release can have left both claims open.
+		if _, err := db.Exec(`INSERT INTO facts VALUES('fact-00000000000000000000000000000001','project','ledger','uses','postgres',100,NULL,100,NULL,'mem-older',?,1);
+INSERT INTO facts VALUES('fact-00000000000000000000000000000002','project','ledger','uses','zanzibar',200,NULL,200,NULL,'mem-newer',?,1)`, factHash("The ledger uses Postgres."), factHash("The ledger uses Zanzibar.")); err != nil {
+			t.Fatal(err)
+		}
+		if scan, err := ScanConsolidation(ctx, db, 400); err != nil || scan.Supersedes != 1 {
+			t.Fatalf("scan: %+v %v", scan, err)
+		}
+		id := pendingProposals(t, db)[0].ID
+		decide(t, db, id, ConsolidationApplied)
+		forgetNote(t, db, forgotten)
+		if text := consolidationText(t, db); strings.Contains(text, "zanzibar") || strings.Contains(text, "postgres") || (text != "") != kept {
+			t.Errorf("after %s was forgotten: %s", forgotten, text)
+		}
+		// The surviving claim can still be reopened.
+		if !kept {
+			continue
+		}
+		if err := UndoConsolidation(ctx, db, id, 600); err != nil {
+			t.Fatal(err)
+		}
+		var retracted sql.NullInt64
+		if err := db.QueryRow("SELECT retracted_at FROM facts WHERE id='fact-00000000000000000000000000000001'").Scan(&retracted); err != nil || retracted.Valid {
+			t.Errorf("the older claim stayed retracted: %v %v", retracted, err)
+		}
+	}
+}
