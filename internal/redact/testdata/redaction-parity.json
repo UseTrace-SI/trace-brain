@@ -1,7 +1,7 @@
 {
-  "about": "Shared redaction vectors for trace-cli and trace-brain. cli is trace-cli's output, brain is trace-brain's where it differs (trace-brain's supplement only masks more). Marker digests are elided (redact.Canonical). secrets must not appear in either output; brain_secrets only trace-brain masks (candidates to add to trace-cli). Generated from trace-cli 29de8990c42b14d686a836ead1eaaebe6f6f98f8.",
-  "trace_cli_commit": "29de8990c42b14d686a836ead1eaaebe6f6f98f8",
-  "trace_cli_redact_go_sha256": "b16b2e0bd2a343f870968ece90d640889fb1fdc3e902c6bac01cb91f0731ae25",
+  "about": "Shared redaction vectors for trace-cli and trace-brain. cli is trace-cli's output, brain is trace-brain's where it differs (trace-brain's supplement only masks more). Marker digests are elided (redact.Canonical). secrets must not appear in either output; brain_secrets only trace-brain masks (candidates to add to trace-cli). Generated from trace-cli 364ae492b0a072aff391e6972fdbf15a94882675.",
+  "trace_cli_commit": "364ae492b0a072aff391e6972fdbf15a94882675",
+  "trace_cli_redact_go_sha256": "221b71c1b7463dabae6669321fee5e1b19f9b911d3de9d95021ac6e87540748a",
   "vectors": [
     {
       "name": "Google API key/bare",
@@ -1260,8 +1260,7 @@
       "brain_secrets": [
         "MTIzNDU2Nzg5MDEyMzQ1Njc4"
       ],
-      "cli": "Authorization: Bot MTIzNDU2Nzg5MDEyMzQ1Njc4.GhIjKl",
-      "brain": "⟨redacted:authorization⟩"
+      "cli": "Authorization: Bot ⟨redacted:auth-header⟩"
     },
     {
       "name": "prose about a bearer",
@@ -1451,6 +1450,278 @@
       ],
       "cli": "contact ⟨redacted:email⟩",
       "pii": true
+    },
+    {
+      "name": "added format/variable-password",
+      "input": "D\u0042_PASS=hunter2secretX",
+      "secrets": [
+        "h\u0075nter2secretX"
+      ],
+      "cli": "DB_PASS=⟨redacted:variable-password⟩"
+    },
+    {
+      "name": "added format/variable-password 2",
+      "input": "S\u004dTP_PASS: hunter2",
+      "secrets": [
+        "h\u0075nter2"
+      ],
+      "cli": "SMTP_PASS: ⟨redacted:variable-password⟩"
+    },
+    {
+      "name": "added format/variable-password 3",
+      "input": "M\u0059SQL_PWD=hunter2",
+      "secrets": [
+        "h\u0075nter2"
+      ],
+      "cli": "MYSQL_PWD=⟨redacted:variable-password⟩"
+    },
+    {
+      "name": "added format/variable-password 4",
+      "input": "C\u004cIENT_CREDENTIAL=abcdefgh",
+      "secrets": [
+        "a\u0062cdefgh"
+      ],
+      "cli": "CLIENT_CREDENTIAL=⟨redacted:variable-password⟩"
+    },
+    {
+      "name": "added format/variable-password 5",
+      "input": "d\u0062_pass = \"correct horse\"",
+      "secrets": [
+        "c\u006frrect horse"
+      ],
+      "cli": "db_pass = \"⟨redacted:variable-password⟩\""
+    },
+    {
+      "name": "added format/variable-password 6",
+      "input": "{\"s\u006dtp_pwd\": \"hunter\"}",
+      "secrets": [
+        "h\u0075nter"
+      ],
+      "cli": "{\"smtp_pwd\": \"⟨redacted:variable-password⟩\"}"
+    },
+    {
+      "name": "added format/connection-password",
+      "input": "S\u0065rver=h;Uid=u;Pwd=trombone;",
+      "secrets": [
+        "t\u0072ombone"
+      ],
+      "cli": "Server=h;Uid=u;Pwd=⟨redacted:connection-password⟩;"
+    },
+    {
+      "name": "added format/phrase-password",
+      "input": "p\u0061ssphrase: correct horse battery",
+      "secrets": [
+        "h\u006frse battery"
+      ],
+      "cli": "passphrase: ⟨redacted:phrase-password⟩"
+    },
+    {
+      "name": "added format/phrase-password 2",
+      "input": "S\u0053H_PASSPHRASE=Tr0ub4dor",
+      "secrets": [
+        "T\u00720ub4dor"
+      ],
+      "cli": "SSH_PASSPHRASE=⟨redacted:phrase-password⟩"
+    },
+    {
+      "name": "added format/curl-password",
+      "input": "c\u0075rl -s -u admin:trombone https://x",
+      "secrets": [
+        "t\u0072ombone"
+      ],
+      "cli": "curl -s -u admin:⟨redacted:curl-password⟩ https://x"
+    },
+    {
+      "name": "added format/curl-password 2",
+      "input": "c\u0075rl --user 'admin:trombone' https://x",
+      "secrets": [
+        "t\u0072ombone"
+      ],
+      "cli": "curl --user 'admin:⟨redacted:curl-password⟩' https://x"
+    },
+    {
+      "name": "added format/mysql-password",
+      "input": "m\u0079sql -h db -ptrombone shop",
+      "secrets": [
+        "t\u0072ombone"
+      ],
+      "cli": "mysql -h db -p⟨redacted:mysql-password⟩ shop"
+    },
+    {
+      "name": "added format/curl-password 3",
+      "input": "c\u0075rl -u a:trom1 -u b:trom2 -u c:trombone https://x",
+      "secrets": [
+        "t\u0072om"
+      ],
+      "cli": "curl -u a:⟨redacted:curl-password⟩ -u b:⟨redacted:curl-password⟩ -u c:⟨redacted:curl-password⟩ https://x"
+    },
+    {
+      "name": "added format/flag-password",
+      "input": "m\u0079sql --password hunter2",
+      "secrets": [
+        "h\u0075nter2"
+      ],
+      "cli": "mysql --password ⟨redacted:flag-password⟩"
+    },
+    {
+      "name": "added format/flag-password 2",
+      "input": "l\u006fgin --token \"plainword\"",
+      "secrets": [
+        "p\u006cainword"
+      ],
+      "cli": "login --token \"⟨redacted:flag-password⟩\""
+    },
+    {
+      "name": "added format/netrc-password",
+      "input": "m\u0061chine h login u password trombone",
+      "secrets": [
+        "t\u0072ombone"
+      ],
+      "cli": "machine h login u password ⟨redacted:netrc-password⟩"
+    },
+    {
+      "name": "added format/xml-password",
+      "input": "<password>trombone</password>",
+      "secrets": [
+        "t\u0072ombone"
+      ],
+      "cli": "<password>⟨redacted:xml-password⟩</password>"
+    },
+    {
+      "name": "added format/url-password",
+      "input": "p\u006fstgres://u:hun@ter2trombone@h/db",
+      "secrets": [
+        "t\u0065r2trombone"
+      ],
+      "cli": "⟨redacted:url-password⟩h/db"
+    },
+    {
+      "name": "added format/url-password 2",
+      "input": "p\u006fstgres://u:pa/ss@host/db",
+      "secrets": [
+        "pa/ss"
+      ],
+      "cli": "⟨redacted:url-password⟩host/db"
+    },
+    {
+      "name": "added format/cookie-secret",
+      "input": "C\u006fokie: session=abcdef0123456789abcdef; theme=x",
+      "secrets": [
+        "a\u0062cdef0123456789"
+      ],
+      "cli": "Cookie: ⟨redacted:cookie-secret⟩"
+    },
+    {
+      "name": "added format/auth-header",
+      "input": "-H 'A\u0075thorization: ApiKey abc123abc123abc'",
+      "secrets": [
+        "a\u0062c123abc123abc"
+      ],
+      "cli": "-H 'Authorization: ApiKey ⟨redacted:auth-header⟩'"
+    },
+    {
+      "name": "added format/azure-sas-token",
+      "input": "h\u0074tps://a.blob/x?sv=1&sig=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP%3D",
+      "secrets": [
+        "a\u0062cdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP"
+      ],
+      "cli": "https://a.blob/x?sv=1&sig=⟨redacted:azure-sas-token⟩"
+    },
+    {
+      "name": "added format/google-token",
+      "input": "G\u004fCSPX-abcdefghijklmnopqrstuvwx1234",
+      "secrets": [
+        "a\u0062cdefghijkl"
+      ],
+      "cli": "⟨redacted:google-token⟩"
+    },
+    {
+      "name": "added format/google-token 2",
+      "input": "y\u006129.a0AfH6SMBabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP",
+      "secrets": [
+        "a\u0030AfH6SMB"
+      ],
+      "cli": "⟨redacted:google-token⟩"
+    },
+    {
+      "name": "added format/docker-token",
+      "input": "d\u0063kr_pat_abcdefghijklmnopqrstuvwxyz0",
+      "secrets": [
+        "a\u0062cdefghijkl"
+      ],
+      "cli": "⟨redacted:docker-token⟩"
+    },
+    {
+      "name": "added format/xai-key",
+      "input": "x\u0061i-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP",
+      "secrets": [
+        "a\u0062cdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP"
+      ],
+      "cli": "⟨redacted:xai-key⟩"
+    },
+    {
+      "name": "added format/groq-key",
+      "input": "g\u0073k_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP",
+      "secrets": [
+        "a\u0062cdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP"
+      ],
+      "cli": "⟨redacted:groq-key⟩"
+    },
+    {
+      "name": "added format/linear-key",
+      "input": "l\u0069n_api_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP",
+      "secrets": [
+        "a\u0062cdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP"
+      ],
+      "cli": "⟨redacted:linear-key⟩"
+    },
+    {
+      "name": "added format/vault-token",
+      "input": "h\u0076s.CAESIJabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP",
+      "secrets": [
+        "a\u0062cdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOP"
+      ],
+      "cli": "⟨redacted:vault-token⟩"
+    },
+    {
+      "name": "added format/age-key",
+      "input": "A\u0047E-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ",
+      "secrets": [
+        "Q\u0051QQ"
+      ],
+      "cli": "⟨redacted:age-key⟩"
+    },
+    {
+      "name": "added format/supabase-token",
+      "input": "s\u0062p_ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+      "secrets": [
+        "a\u006212ab12"
+      ],
+      "cli": "⟨redacted:supabase-token⟩"
+    },
+    {
+      "name": "added format/databricks-token",
+      "input": "d\u0061piab12ab12ab12ab12ab12ab12ab12ab12",
+      "secrets": [
+        "a\u006212ab12"
+      ],
+      "cli": "⟨redacted:databricks-token⟩"
+    },
+    {
+      "name": "added format/telegram-token",
+      "input": "bot 123456789:A\u0041abcdefghijklmnopqrstuvwxyz0123456",
+      "secrets": [
+        "a\u0062cdefghijklmnopqrstuvwxyz0123456"
+      ],
+      "cli": "bot ⟨redacted:telegram-token⟩"
+    },
+    {
+      "name": "added format/discord-token",
+      "input": "discord M\u0054IzNDU2Nzg5MDEyMzQ1Njc4.GabcdE.abcdefghijklmnopqrstuvwxyz0123456789AB",
+      "secrets": [
+        "a\u0062cdefghijklmnopqrstuvwxyz0123456789AB"
+      ],
+      "cli": "discord ⟨redacted:discord-token⟩"
     }
   ]
 }
