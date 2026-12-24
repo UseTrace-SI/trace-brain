@@ -70,22 +70,8 @@ type SearchOpts struct {
 	// RecencyWeight overrides the default weight applied to the recency term.
 	// Zero keeps the default.
 	RecencyWeight float64
-	// RecencyFactor multiplies the recency term. Zero keeps the default.
-	RecencyFactor float64
-	// RecencyBoost multiplies the recency term. Zero keeps the default.
-	RecencyBoost float64
-	// RecentWeight overrides the recency term weight. Zero keeps the default.
-	RecentWeight float64
-	// Recency overrides the recency term weight. Zero keeps the default.
-	Recency float64
-	// RecencyHalfLife overrides the recency decay half-life. Zero keeps the default.
-	RecencyHalfLife time.Duration
 	// RecencyHalfLifeDays overrides the recency decay half-life in days. Zero keeps the default.
 	RecencyHalfLifeDays int
-	// RecencyDays overrides the recency decay half-life in days. Zero keeps the default.
-	RecencyDays int
-	// HalfLifeDays overrides the recency decay half-life in days. Zero keeps the default.
-	HalfLifeDays int
 }
 
 // SearchResult is one redacted memory with provenance.
@@ -272,21 +258,12 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 	}
 	// Resolve configurable recency parameters, falling back to defaults.
 	rw := recencyWeight
-	for _, v := range []float64{opts.RecencyWeight, opts.RecencyFactor, opts.RecencyBoost, opts.RecentWeight, opts.Recency} {
-		if v > 0 {
-			rw = v
-			break
-		}
+	if opts.RecencyWeight > 0 {
+		rw = opts.RecencyWeight
 	}
 	hl := recencyHalfLife
-	if opts.RecencyHalfLife > 0 {
-		hl = opts.RecencyHalfLife
-	}
-	for _, d := range []int{opts.RecencyHalfLifeDays, opts.RecencyDays, opts.HalfLifeDays} {
-		if d > 0 {
-			hl = time.Duration(d) * 24 * time.Hour
-			break
-		}
+	if opts.RecencyHalfLifeDays > 0 {
+		hl = time.Duration(opts.RecencyHalfLifeDays) * 24 * time.Hour
 	}
 	now := opts.Now.UnixMilli()
 	for i := range found {
