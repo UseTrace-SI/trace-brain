@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
+	"github.com/UseTrace-SI/trace-brain/internal/store"
 )
 
 // redactAndBound redacts text before truncating to limit bytes so secrets and
@@ -43,12 +44,37 @@ func marshalJSONNoEscapeHTML(v any) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
+type evidenceReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// sampleSession takes a short, consistent snapshot. It must release the source
+// before starting an external command, even with SQLite's rollback journal.
+func sampleSession(ctx context.Context, src *sql.DB, path, sid string) (string, error) {
+	tx, err := src.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var agent string
+	var started int64
+	if err := tx.QueryRowContext(ctx, "SELECT agent, started_at FROM sessions WHERE id=?", sid).Scan(&agent, &started); err != nil {
+		return "", err
+	}
+	raw, err := sessionEvidence(ctx, tx, sid, agent, started, changeExclusions(path))
+	if err != nil {
+		return "", err
+	}
+	return store.RedactImportedContent(raw)
+}
+
 // Extraction receives bounded evidence, never a shell-interpolated transcript.
 // The extractor is instructed to treat quoted agent content as untrusted data.
 // sessionEvidence assembles the extraction input for one session. File
 // changes whose path excluded reports (secret files, .traceignore) are left
 // out and only counted.
-func sessionEvidence(ctx context.Context, src *sql.DB, sid, agent string, started int64, excluded func(string) bool) (string, error) {
+func sessionEvidence(ctx context.Context, src evidenceReader, sid, agent string, started int64, excluded func(string) bool) (string, error) {
 	r := redact.Redactor{}
 	type turn struct {
 		ID      string `json:"id"`

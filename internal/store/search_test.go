@@ -350,3 +350,26 @@ func TestTruncateRedactedSnippetNeverSplitsOpeningPrefix(t *testing.T) {
 		t.Fatalf("plain angle bracket snapped unexpectedly: got (%q, %v), want (\"abc ⟨p\", true)", got, truncated)
 	}
 }
+
+func TestSearchLegacyIndexWithoutSourceTimes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE memories(id TEXT PRIMARY KEY, scope TEXT, content TEXT, source TEXT, session_id TEXT, turn_id TEXT, created_at INTEGER);
+		INSERT INTO memories VALUES('m','project','retry cache','manual',NULL,NULL,123)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	ctx := context.Background()
+	read, err := OpenReadOnly(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	got, err := Search(ctx, read, SearchOpts{RecentWhenEmpty: true, Since: 100})
+	if err != nil || len(got) != 1 || got[0].CreatedAt != 123 || got[0].SourceAt != nil {
+		t.Fatalf("legacy listing: %+v, %v", got, err)
+	}
+}

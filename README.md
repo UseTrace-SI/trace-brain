@@ -12,8 +12,8 @@ the command line.
 
 trace-brain is a companion of the [`trace` CLI](https://github.com/UseTrace-SI/trace-cli)
 and of [`trace-graph`](https://github.com/UseTrace-SI/trace-graph), the code map. The
-three programs ship together as one bundle with one version. This documentation
-describes version 0.0.2; see the [changelog](CHANGELOG.md).
+three programs ship together as one bundle with one version. This page describes
+the source tree. The [changelog](CHANGELOG.md) lists unreleased changes.
 
 ## Why
 
@@ -218,7 +218,9 @@ the MCP search tools) uses the same search path:
    interpreted.
 2. Memories that contain every word rank above memories that contain only some.
 3. Within each group the score blends text relevance (75%), recency with a 30-day
-   half-life (15%) and a boost for manual and MCP notes (10%).
+   half-life (15%) and a boost for manual and MCP notes (10%). For imported turns
+   and session headers, recency uses the recorded start when available. Importing
+   an old repository today keeps its history in chronological context.
 4. Near-duplicates collapse to the best-ranked copy.
 
 Results are capped at 50 memories with 2,048-character snippets. The recency weight

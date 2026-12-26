@@ -94,6 +94,7 @@ type memoryItem struct {
 	SessionID        string   `json:"session_id,omitempty"`
 	TurnID           string   `json:"turn_id,omitempty"`
 	CreatedAt        int64    `json:"created_at"`
+	SourceAt         *int64   `json:"source_at,omitempty"`
 	Score            *float64 `json:"score,omitempty"`
 	KeywordRank      int      `json:"keyword_rank,omitempty"`
 	SemanticRank     int      `json:"semantic_rank,omitempty"`
@@ -279,7 +280,7 @@ func contextCmd(factory modelFactory) *cobra.Command {
 			// Search re-applies read-time redaction: context output can be
 			// published by Trace, so legacy rows must not bypass the policy.
 			for _, m := range results {
-				out.Memories = append(out.Memories, memoryItem{ID: m.ID, Scope: m.Scope, Content: m.Content, Source: m.Source, SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt, ContentTruncated: m.ContentTruncated})
+				out.Memories = append(out.Memories, memoryItem{ID: m.ID, Scope: m.Scope, Content: m.Content, Source: m.Source, SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt, SourceAt: m.SourceAt, ContentTruncated: m.ContentTruncated})
 			}
 		}
 		if factLimit > 0 {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -49,7 +50,7 @@ func importTraceTo(ctx context.Context, out io.Writer, targetDB, path, agentCmd 
 // importEntity is a session or turn of the source as it is stored.
 type importEntity struct {
 	source, kind, id, session, turn string
-	at                              sql.NullInt64 // when a turn was recorded
+	at                              sql.NullInt64 // when a turn or session began
 	// changed is not set when only the time is new; the rest is empty then.
 	changed                    bool
 	content, fingerprint, hash string
@@ -159,9 +160,9 @@ type importRecord struct {
 	stored                bool // its memory exists
 }
 
-func importRecords(ctx context.Context, db *sql.DB, path string) (map[importKey]importRecord, error) {
+func importRecords(ctx context.Context, db *sql.DB, path, source string) (map[importKey]importRecord, error) {
 	rows, err := db.QueryContext(ctx, `SELECT i.entity_kind,i.entity_id,i.fingerprint,i.memory_id,t.source_at,m.id IS NOT NULL FROM memory_imports i
-LEFT JOIN memories m ON m.id=i.memory_id LEFT JOIN memory_source_times t ON t.memory_id=i.memory_id WHERE i.source_db=? AND i.source='trace-import'`, path)
+LEFT JOIN memories m ON m.id=i.memory_id LEFT JOIN memory_source_times t ON t.memory_id=i.memory_id WHERE i.source_db=? AND i.source=?`, path, source)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +200,11 @@ func importHistory(ctx context.Context, out io.Writer, src, db *sql.DB, targetDB
 	}
 	defer unlock()
 	h := &historyImport{db: db, path: path, agentCmd: agentCmd, seen: map[importKey]bool{}}
-	if h.records, err = importRecords(ctx, db, path); err != nil {
+	if h.records, err = importRecords(ctx, db, path, "trace-import"); err != nil {
+		return err
+	}
+	summaries, err := importRecords(ctx, db, path, "agent-extract")
+	if err != nil {
 		return err
 	}
 	// One read transaction shows one state of the source, so what is missing
@@ -222,7 +227,11 @@ func importHistory(ctx context.Context, out io.Writer, src, db *sql.DB, targetDB
 	if err := h.flush(ctx); err != nil {
 		return err
 	}
-	if err := h.prune(ctx); err != nil {
+	if err := h.prune(ctx, "trace-import"); err != nil {
+		return err
+	}
+	h.records = summaries
+	if err := h.prune(ctx, "agent-extract"); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(out, "imported %d sessions\nimported %d turns\n", h.sessions, h.turns)
@@ -252,7 +261,7 @@ func (h *historyImport) readSessions(ctx context.Context, source *sql.Tx, stored
 			continue
 		}
 		content := fmt.Sprintf("Session %s: agent=%s worktree=%s started=%d", red.Text(sid), red.Text(agent), red.Text(worktree), started)
-		if err := h.add(ctx, importEntity{kind: "sessions", id: sid, session: sid}, content); err != nil {
+		if err := h.add(ctx, importEntity{kind: "sessions", id: sid, session: sid, at: sql.NullInt64{Int64: max(started, 0), Valid: started >= 0}}, content); err != nil {
 			return err
 		}
 	}
@@ -320,7 +329,7 @@ func (h *historyImport) add(ctx context.Context, e importEntity, content string)
 	fingerprint, unchanged := importUnchanged(record.fingerprint, content, h.agentCmd)
 	if !unchanged {
 		e.setContent(content, fingerprint)
-	} else if !record.stored || !e.at.Valid || record.at == e.at {
+	} else if !record.stored || record.at == e.at {
 		return nil
 	}
 	h.batch = append(h.batch, e)
@@ -362,10 +371,24 @@ func (h *historyImport) flush(ctx context.Context) error {
 				turns++
 			}
 		}
-		if e.at.Valid {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO memory_source_times(memory_id,source_at) SELECT id,? FROM memories WHERE id=?
-ON CONFLICT(memory_id) DO UPDATE SET source_at=excluded.source_at WHERE source_at IS NOT excluded.source_at`, e.at.Int64, importMemoryID(h.path, e.source, e.kind, e.id)); err != nil {
+		record := h.records[importKey{e.kind, e.id}]
+		if record.at != e.at {
+			id := importMemoryID(h.path, e.source, e.kind, e.id)
+			if e.at.Valid {
+				_, err = tx.ExecContext(ctx, `INSERT INTO memory_source_times(memory_id,source_at) SELECT id,? FROM memories WHERE id=?
+ON CONFLICT(memory_id) DO UPDATE SET source_at=excluded.source_at`, e.at.Int64, id)
+			} else {
+				_, err = tx.ExecContext(ctx, "DELETE FROM memory_source_times WHERE memory_id=?", id)
+			}
+			if err != nil {
 				return err
+			}
+			// A timestamp correction can change which decision is current even
+			// when the statement itself is unchanged.
+			if record.stored && e.kind == "turns" {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM fact_extraction_state WHERE memory_id=?", id); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -382,7 +405,7 @@ ON CONFLICT(memory_id) DO UPDATE SET source_at=excluded.source_at WHERE source_a
 
 // prune removes what earlier imports stored and the source no longer has. It
 // runs only after the whole source was read.
-func (h *historyImport) prune(ctx context.Context) error {
+func (h *historyImport) prune(ctx context.Context, source string) error {
 	var gone []importKey
 	for key, record := range h.records {
 		if !h.seen[key] || !record.stored {
@@ -391,7 +414,7 @@ func (h *historyImport) prune(ctx context.Context) error {
 	}
 	for len(gone) > 0 {
 		n := min(len(gone), importBatchRows)
-		if err := h.remove(ctx, gone[:n]); err != nil {
+		if err := h.remove(ctx, source, gone[:n]); err != nil {
 			return err
 		}
 		gone = gone[n:]
@@ -399,7 +422,7 @@ func (h *historyImport) prune(ctx context.Context) error {
 	return nil
 }
 
-func (h *historyImport) remove(ctx context.Context, keys []importKey) error {
+func (h *historyImport) remove(ctx context.Context, source string, keys []importKey) error {
 	tx, err := h.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -407,13 +430,18 @@ func (h *historyImport) remove(ctx context.Context, keys []importKey) error {
 	defer tx.Rollback()
 	for _, key := range keys {
 		if !h.seen[key] {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM memories WHERE id=?", h.records[key].memoryID); err != nil {
+			// An extraction may have committed a newer summary since our
+			// scan began. Only remove the exact record we read beforehand.
+			record := h.records[key]
+			if _, err := tx.ExecContext(ctx, `DELETE FROM memories WHERE id=? AND source=? AND EXISTS(
+ SELECT 1 FROM memory_imports i WHERE i.source_db=? AND i.source=memories.source AND i.entity_kind=? AND i.entity_id=?
+ AND i.memory_id=memories.id AND i.fingerprint=?)`, record.memoryID, source, h.path, key.kind, key.id, record.fingerprint); err != nil {
 				return err
 			}
 		}
 		// An entity whose memory is gone is imported again next time.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_imports WHERE source_db=? AND source='trace-import' AND entity_kind=? AND entity_id=?
-AND NOT EXISTS(SELECT 1 FROM memories m WHERE m.id=memory_imports.memory_id)`, h.path, key.kind, key.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memory_imports WHERE source_db=? AND source=? AND entity_kind=? AND entity_id=?
+AND NOT EXISTS(SELECT 1 FROM memories m WHERE m.id=memory_imports.memory_id)`, h.path, source, key.kind, key.id); err != nil {
 			return err
 		}
 	}
@@ -423,23 +451,38 @@ AND NOT EXISTS(SELECT 1 FROM memories m WHERE m.id=memory_imports.memory_id)`, h
 // extractSessions turns each new or changed session into one memory written
 // by the agent command. No transaction is open while the command runs.
 func extractSessions(ctx context.Context, out io.Writer, src, db *sql.DB, path, agentCmd string) error {
-	rows, err := src.QueryContext(ctx, "SELECT id, agent, started_at FROM sessions")
+	records, err := importRecords(ctx, db, path, "agent-extract")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	extracted := 0
+	h := historyImport{db: db, path: path, records: records, seen: map[importKey]bool{}}
+	// Closing the source cursor before the first command also allows us to
+	// see edits to later sessions on a fresh connection.
+	rows, err := src.QueryContext(ctx, "SELECT id FROM sessions")
+	if err != nil {
+		return err
+	}
+	var sessions []string
 	for rows.Next() {
-		var sid, agent string
-		var started int64
-		if err := rows.Scan(&sid, &agent, &started); err != nil {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			rows.Close()
 			return err
 		}
-		evidence, err := sessionEvidence(ctx, src, sid, agent, started, changeExclusions(path))
-		if err != nil {
-			return err
+		h.seen[importKey{"sessions", sid}] = true
+		sessions = append(sessions, sid)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	extracted, deferred := 0, 0
+	for _, sid := range sessions {
+		changed, err := extractSession(ctx, src, db, path, agentCmd, sid)
+		if err == errSessionChanged {
+			deferred++
+			continue
 		}
-		changed, err := extractSession(ctx, db, path, agentCmd, sid, evidence)
 		if err != nil {
 			return err
 		}
@@ -447,20 +490,30 @@ func extractSessions(ctx context.Context, out io.Writer, src, db *sql.DB, path, 
 			extracted++
 		}
 	}
-	if err := rows.Err(); err != nil {
+	if err := h.prune(ctx, "agent-extract"); err != nil {
 		return err
+	}
+	if deferred > 0 {
+		if _, err := fmt.Fprintf(out, "deferred %d changed sessions until the next extraction\n", deferred); err != nil {
+			return err
+		}
 	}
 	_, err = fmt.Fprintf(out, "extracted %d memories\n", extracted)
 	return err
 }
 
-func extractSession(ctx context.Context, db *sql.DB, path, agentCmd, sid, evidence string) (bool, error) {
-	content, err := store.RedactImportedContent(evidence)
+var errSessionChanged = errors.New("session changed during extraction")
+
+func extractSession(ctx context.Context, src, db *sql.DB, path, agentCmd, sid string) (bool, error) {
+	e := importEntity{source: "agent-extract", kind: "sessions", id: sid, session: sid}
+	old, err := importedFingerprint(ctx, db, path, e.source, e.kind, e.id)
 	if err != nil {
 		return false, err
 	}
-	e := importEntity{source: "agent-extract", kind: "sessions", id: sid, session: sid}
-	old, err := importedFingerprint(ctx, db, path, e.source, e.kind, e.id)
+	content, err := sampleSession(ctx, src, path, sid)
+	if err == sql.ErrNoRows {
+		return false, errSessionChanged
+	}
 	if err != nil {
 		return false, err
 	}
@@ -471,6 +524,18 @@ func extractSession(ctx context.Context, db *sql.DB, path, agentCmd, sid, eviden
 	if agentCmd != "" {
 		if content, err = runExtractor(ctx, agentCmd, content); err != nil {
 			return false, fmt.Errorf("extracting session %s: %w", sid, err)
+		}
+		// The Trace database may have changed without any other extraction.
+		// Re-sample the same bounded input before accepting this answer.
+		current, err := sampleSession(ctx, src, path, sid)
+		if err == sql.ErrNoRows {
+			return false, errSessionChanged
+		}
+		if err != nil {
+			return false, err
+		}
+		if _, ok := importUnchanged(fingerprint, current, agentCmd); !ok {
+			return false, errSessionChanged
 		}
 	}
 	e.setContent(content, fingerprint)

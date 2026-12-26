@@ -93,6 +93,6 @@ func TestParityRulesMatchTraceCLI(t *testing.T) {
 	normalized = bytes.Replace(normalized, []byte(localLine), []byte(sharedLine), 1)
 	sum := sha256.Sum256(normalized)
 	if got := hex.EncodeToString(sum[:]); got != set.RedactGoSHA256 {
-		t.Fatalf("redact.go differs from trace-cli %s (sha256 %s, pinned %s); change redaction rules in both repositories", set.TraceCLICommit, got, set.RedactGoSHA256)
+		t.Fatalf("redact.go differs from the pinned CLI rules (sha256 %s, pinned %s, output vectors from %s); change redaction rules in both repositories", got, set.RedactGoSHA256, set.TraceCLICommit)
 	}
 }

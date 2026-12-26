@@ -204,7 +204,12 @@ Further rules:
   not recorded again (`claims_already_held`).
 - Extraction state is kept per memory, for the rules and for each learned model,
   with their version. A trigger marks a memory pending when its content or scope
-  changes, so running the extractor again adds no duplicates.
+  changes, so running the extractor again adds no duplicates. If an import
+  corrects a turn's start time, its claims also become pending. On the next
+  extraction, active claims receive the corrected validity time through
+  retraction and reassertion under the same conflict and capacity rules. Earlier
+  `--known-at` queries retain the previous time. Previously withdrawn claims
+  stay withdrawn.
 - Claims are recorded at the time their write transaction begins.
 - On re-extraction, identical claims are kept and unsupported ones are retracted
   (they stay visible at an earlier `--known-at`). A claim that was once retracted,
@@ -253,6 +258,8 @@ five-minute deadline and no SQLite transaction while the model runs. `setup`,
 
 - `--limit` accepts 1-100 memories (default 20); `--endpoint` defaults to
   `http://127.0.0.1:11434`.
+- If the memory changes while the model runs, including a change in scope or
+  source time, the answer is discarded. Run extraction again to process it.
 - Each memory of up to 16 KiB of redacted text is sent once, with a JSON schema, at
   temperature 0. Larger memories are skipped and counted rather than truncated.
 - A learned claim must use the same predicates as the rules, quote a sentence that

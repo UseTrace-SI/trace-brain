@@ -51,7 +51,8 @@ The command prints protocol-1 JSON:
 - Each database is searched with the ordinary [keyword search](search.md).
 - Matches for every searched word come first across all sources. Within each tier,
   the rank inside the source and recency decide the order. Each result reports its
-  source `rank` and `matched_all_terms`.
+  source `rank` and `matched_all_terms`. Ties between sources use the recorded
+  start (`source_at`, Unix milliseconds) when available, otherwise `created_at`.
 - A database that is missing, unreadable or written by a newer version is listed
   with the status `unavailable`, and `partial` becomes `true`. The other sources
   are still searched.

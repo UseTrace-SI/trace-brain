@@ -67,6 +67,9 @@ Fourteen tools are always registered. Read-only tools carry the MCP annotations
   the most recent memories.
 - `scope` is an exact scope filter, for example `project`, `sessions` or `turns`.
 - `since` accepts an RFC3339 time or a relative age such as `90m`, `36h` or `7d`.
+  Imported turns and session headers with recorded start times include
+  `source_at` in Unix milliseconds. The filter uses this time when present
+  and falls back to the memory's `created_at`.
 - `compact: true` returns a 120-character preview per memory to save tokens; read
   the full text with `brain_get`.
 - Each memory carries `id`, `scope`, `content`, `content_truncated`, `source`,

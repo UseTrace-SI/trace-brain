@@ -363,12 +363,35 @@ func quoteHash(quote string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte("trace-brain-quote-v1\x00"+quote)))
 }
 
+const extractionSelect = `SELECT m.id,m.scope,COALESCE(m.source,''),COALESCE(m.session_id,''),COALESCE(m.turn_id,''),substr(m.content,1,65537),
+ COALESCE((SELECT t.source_at FROM memory_source_times t WHERE t.memory_id=m.id),(SELECT max(r.recorded_at) FROM memory_revisions r WHERE r.memory_id=m.id),m.created_at)
+ FROM memories m`
+
+func scanExtractionMemory(row interface{ Scan(...any) error }) (ExtractionMemory, error) {
+	var m ExtractionMemory
+	if err := row.Scan(&m.ID, &m.Scope, &m.Source, &m.SessionID, &m.TurnID, &m.Content, &m.ValidFrom); err != nil {
+		return m, err
+	}
+	m.Content = (redact.Redactor{}).Text(m.Content)
+	m.ContentHash = extractionHash(m.Content)
+	if len(m.Content) > maxMemoryContentBytes || !utf8.ValidString(m.Content) {
+		m.Content, m.Oversized = "", true
+	}
+	m.ValidFrom = max(m.ValidFrom, 0)
+	if m.Source == "trace-import" || m.Source == "agent-extract" {
+		m.Scope = "project"
+	} else if scope, err := factText(m.Scope, 1024); err == nil {
+		m.Scope = scope
+	} else {
+		m.Scope = ""
+	}
+	return m, nil
+}
+
 // PendingExtraction selects memories never extracted by extractor at version,
 // or changed since. Updates clear extraction state through a trigger.
 func PendingExtraction(ctx context.Context, q queryer, id ExtractorID, limit, offset int) ([]ExtractionMemory, error) {
-	rows, err := q.QueryContext(ctx, `SELECT m.id,m.scope,COALESCE(m.source,''),COALESCE(m.session_id,''),COALESCE(m.turn_id,''),substr(m.content,1,65537),
- COALESCE((SELECT t.source_at FROM memory_source_times t WHERE t.memory_id=m.id),(SELECT max(r.recorded_at) FROM memory_revisions r WHERE r.memory_id=m.id),m.created_at)
- FROM memories m LEFT JOIN fact_extraction_state s ON s.memory_id=m.id AND s.extractor=?
+	rows, err := q.QueryContext(ctx, extractionSelect+` LEFT JOIN fact_extraction_state s ON s.memory_id=m.id AND s.extractor=?
  WHERE m.source IN `+extractionSources+` AND NOT (m.source='trace-import' AND COALESCE(m.turn_id,'')='') AND (s.memory_id IS NULL OR s.version<>?)
  ORDER BY m.created_at,m.id LIMIT ? OFFSET ?`, id.family(), id.Version, limit, offset)
 	if err != nil {
@@ -376,24 +399,10 @@ func PendingExtraction(ctx context.Context, q queryer, id ExtractorID, limit, of
 	}
 	defer rows.Close()
 	out := []ExtractionMemory{}
-	r := redact.Redactor{}
 	for rows.Next() {
-		var m ExtractionMemory
-		if err := rows.Scan(&m.ID, &m.Scope, &m.Source, &m.SessionID, &m.TurnID, &m.Content, &m.ValidFrom); err != nil {
+		m, err := scanExtractionMemory(rows)
+		if err != nil {
 			return nil, err
-		}
-		m.Content = r.Text(m.Content)
-		m.ContentHash = extractionHash(m.Content)
-		if len(m.Content) > maxMemoryContentBytes || !utf8.ValidString(m.Content) {
-			m.Content, m.Oversized = "", true
-		}
-		m.ValidFrom = max(m.ValidFrom, 0)
-		if m.Source == "trace-import" || m.Source == "agent-extract" {
-			m.Scope = "project"
-		} else if scope, err := factText(m.Scope, 1024); err == nil {
-			m.Scope = scope
-		} else {
-			m.Scope = ""
 		}
 		out = append(out, m)
 	}
@@ -505,12 +514,13 @@ func RecordExtractionSkip(ctx context.Context, tx *sql.Tx, memory ExtractionMemo
 
 // memoryUnchanged re-reads a memory inside the write transaction.
 func memoryUnchanged(ctx context.Context, tx *sql.Tx, memory ExtractionMemory) (bool, error) {
-	var current string
-	err := tx.QueryRowContext(ctx, "SELECT substr(content,1,65537) FROM memories WHERE id=?", memory.ID).Scan(&current)
+	// Scope and source time may change during a model call without a text
+	// change. Do not certify the earlier input as processed in that case.
+	current, err := scanExtractionMemory(tx.QueryRowContext(ctx, extractionSelect+" WHERE m.id=?", memory.ID))
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
-	return err == nil && extractionHash((redact.Redactor{}).Text(current)) == memory.ContentHash, err
+	return err == nil && current == memory, err
 }
 
 func recordState(ctx context.Context, tx *sql.Tx, memory ExtractionMemory, id ExtractorID, claims int, at int64) error {
@@ -542,7 +552,7 @@ func ApplyExtraction(ctx context.Context, tx *sql.Tx, memory ExtractionMemory, i
 		report.Rejected += len(desired)
 		desired = nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT f.id,f.scope,f.subject,f.predicate,f.object,s.quote,f.retracted_at IS NOT NULL,f.recorded_at FROM facts f
+	rows, err := tx.QueryContext(ctx, `SELECT f.id,f.scope,f.subject,f.predicate,f.object,s.quote,f.retracted_at IS NOT NULL,f.valid_from FROM facts f
  JOIN fact_sources s ON s.fact_id=f.id WHERE `+claimsOfSQL, sql.Named("memory", memory.ID), sql.Named("kind", id.Kind), sql.Named("model", id.Model))
 	if err != nil {
 		return report, err
@@ -550,13 +560,13 @@ func ApplyExtraction(ctx context.Context, tx *sql.Tx, memory ExtractionMemory, i
 	type existing struct {
 		id        string
 		retracted bool
-		recorded  int64
+		from      int64
 	}
 	history := map[string][]existing{}
 	for rows.Next() {
 		var e existing
 		var scope, subject, predicate, object, quote string
-		if err := rows.Scan(&e.id, &scope, &subject, &predicate, &object, &quote, &e.retracted, &e.recorded); err != nil {
+		if err := rows.Scan(&e.id, &scope, &subject, &predicate, &object, &quote, &e.retracted, &e.from); err != nil {
 			rows.Close()
 			return report, err
 		}
@@ -589,22 +599,38 @@ func ApplyExtraction(ctx context.Context, tx *sql.Tx, memory ExtractionMemory, i
 	}
 	accepted := 0
 	for _, c := range desired {
+		var correction string
 		if versions := history[c.key]; len(versions) > 0 {
 			active := false
 			for _, e := range versions {
-				active = active || !e.retracted
+				if !e.retracted {
+					active = true
+					if memory.TurnFormat() && e.from != memory.ValidFrom {
+						correction = e.id
+					}
+				}
 			}
-			if active {
+			if !active {
+				report.Suppressed++
+				continue
+			}
+			if correction == "" {
 				report.Unchanged++
 				accepted++
-			} else {
-				report.Suppressed++
+				continue
 			}
-			continue
 		}
 		if total >= extractionFactLimit {
 			report.BudgetExhausted = true
 			continue
+		}
+		if correction != "" {
+			// Retain prior knowledge for --known-at, then run the usual
+			// checks at the corrected time. Never revive a withdrawn fact.
+			if _, err := tx.ExecContext(ctx, "UPDATE facts SET retracted_at=max(?,recorded_at) WHERE id=?", at, correction); err != nil {
+				return report, err
+			}
+			report.Retracted++
 		}
 		blocked, err := claimBlocked(ctx, tx, memory.Scope, c.Claim, memory.ValidFrom, at)
 		if err != nil {

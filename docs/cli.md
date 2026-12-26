@@ -96,7 +96,9 @@ Stores one memory per session, built from that session's recent turns and file
 changes. With `--agent`, the command you give is run through `sh -c`, receives the
 evidence on standard input and must print the memory text on standard output;
 without it, the structured evidence itself is stored. Unchanged sessions are
-skipped. Prints `extracted N memories`. See [ingest.md](ingest.md#session-extraction).
+skipped. A session that changes during the agent command can be deferred until
+the next run. The command prints the deferred count when positive, then
+`extracted N memories`. See [ingest.md](ingest.md#session-extraction).
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -227,7 +229,8 @@ other `--learned-*` flags require `--learned-model`.
 `status` is `ready`, `missing_index` (no database), `needs_refresh` (a Trace source
 is selected but the database has no import table yet; run `refresh`) or, with
 `--learned-model`, `needs_embeddings`. Imported memories also carry `session_id`
-and `turn_id`.
+and `turn_id`. Keyword results include `source_at` in Unix milliseconds when
+Trace recorded a start time. `created_at` is the memory's creation time in Brain.
 
 ## Learned embeddings
 

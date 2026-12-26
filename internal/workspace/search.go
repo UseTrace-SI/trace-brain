@@ -54,7 +54,15 @@ type Memory struct {
 	SessionID        string   `json:"session_id,omitempty"`
 	TurnID           string   `json:"turn_id,omitempty"`
 	CreatedAt        int64    `json:"created_at"`
+	SourceAt         *int64   `json:"source_at,omitempty"`
 	PoisonWarnings   []string `json:"poison_warnings,omitempty"`
+}
+
+func (m Memory) eventTime() int64 {
+	if m.SourceAt != nil {
+		return *m.SourceAt
+	}
+	return m.CreatedAt
 }
 
 type Response struct {
@@ -191,7 +199,7 @@ func Search(ctx context.Context, sources []Source, query, scope string, limit in
 				for rank, m := range results {
 					mems = append(mems, Memory{Database: src.label, Rank: rank + 1, MatchedAllTerms: m.MatchedAllTerms,
 						ID: m.ID, Scope: m.Scope, Content: m.Content, ContentTruncated: m.ContentTruncated, Source: m.Source,
-						SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt})
+						SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt, SourceAt: m.SourceAt})
 				}
 				perSourceMemories[idx] = mems
 			}
@@ -223,7 +231,7 @@ func Search(ctx context.Context, sources []Source, query, scope string, limit in
 			}
 			return 1
 		}
-		return cmp.Or(cmp.Compare(a.Rank, b.Rank), cmp.Compare(b.CreatedAt, a.CreatedAt),
+		return cmp.Or(cmp.Compare(a.Rank, b.Rank), cmp.Compare(b.eventTime(), a.eventTime()),
 			cmp.Compare(a.Database, b.Database), cmp.Compare(a.ID, b.ID))
 	})
 	out.Memories = out.Memories[:min(limit, len(out.Memories))]
