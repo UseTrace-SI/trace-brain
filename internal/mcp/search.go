@@ -15,7 +15,7 @@ import (
 type searchInput struct {
 	Query   string `json:"query,omitempty" jsonschema:"words to search for, matched literally with English stemming; empty lists the most recent memories"`
 	Scope   string `json:"scope,omitempty" jsonschema:"exact memory scope filter, for example project or sessions"`
-	Since   string `json:"since,omitempty" jsonschema:"only memories created at or after this RFC3339 time or within this relative age (for example 90m, 36h or 7d)"`
+	Since   string `json:"since,omitempty" jsonschema:"only memories at or after this RFC3339 time or within this relative age, measured from the Trace start when known or creation time (for example 90m, 36h or 7d)"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"maximum memories to return (1–50, default 20)"`
 	Compact bool   `json:"compact,omitempty" jsonschema:"progressive-disclosure mode: return a compact 120-char preview per memory to save tokens; use brain_get to read full text"`
 }
@@ -30,6 +30,7 @@ type searchMemory struct {
 	SessionID        string   `json:"session_id,omitempty"`
 	TurnID           string   `json:"turn_id,omitempty"`
 	CreatedAt        int64    `json:"created_at"`
+	SourceAt         *int64   `json:"source_at,omitempty"`
 	Score            float64  `json:"score"`
 	PoisonWarnings   []string `json:"poison_warnings,omitempty"`
 }
@@ -108,7 +109,7 @@ func (s *Server) search(ctx context.Context, _ *mcp.CallToolRequest, in searchIn
 		if in.Compact {
 			content, truncated = compactPreview(content, truncated, 120)
 		}
-		out.Memories = append(out.Memories, searchMemory{ID: m.ID, Scope: m.Scope, Content: content, ContentTruncated: truncated, Source: m.Source, SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt, Score: m.Score, PoisonWarnings: warnings})
+		out.Memories = append(out.Memories, searchMemory{ID: m.ID, Scope: m.Scope, Content: content, ContentTruncated: truncated, Source: m.Source, SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt, SourceAt: m.SourceAt, Score: m.Score, PoisonWarnings: warnings})
 	}
 	return nil, out, nil
 }

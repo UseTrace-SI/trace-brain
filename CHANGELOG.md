@@ -9,7 +9,28 @@ distributed with the bundle before this file existed are not listed here.
 
 ## [Unreleased]
 
+### Added
+
+- Keyword `context`, `brain_search` and workspace results include `source_at`
+  when Trace recorded a start time. `created_at` still records when Brain
+  created the memory.
+
+### Changed
+
+- Brain and the CLI now compile each shared redaction pattern on the first
+  possible match. The expected outputs, Brain's supplemental masking and
+  the fingerprint algorithm remain unchanged.
+
 ### Fixed
+
+- Backfilled turns and session headers now rank by their recorded start time in
+  keyword search, including the MCP `since` filter.
+- Correcting a turn's time now queues its claims for extraction again. Earlier
+  `--known-at` queries retain the prior decision. A note moved to a different
+  scope during model extraction stays pending for its new scope.
+- `extract` releases the Trace database before running an agent. It discards the
+  answer if the sampled evidence changed during the command. A completed
+  `extract`, `setup` or `refresh` also removes summaries of deleted sessions.
 
 - **More credential formats are masked**, the same ones as in the Trace CLI.
 - **Saving a note while history is imported.** `setup` and `refresh` held the

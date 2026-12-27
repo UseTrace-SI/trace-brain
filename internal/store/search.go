@@ -56,7 +56,7 @@ type SearchOpts struct {
 	// filtering imported memories by SourceDB.
 	IncludeLocalDocuments bool
 	ExcludeDocuments      bool
-	// Since, when positive, excludes memories created before this Unix ms.
+	// Since filters on source start time when known, else memory creation (Unix ms).
 	Since int64
 	// Limit is clamped to 1–MaxSearchLimit (0 selects DefaultSearchLimit).
 	Limit int
@@ -83,6 +83,7 @@ type SearchResult struct {
 	SessionID        string
 	TurnID           string
 	CreatedAt        int64
+	SourceAt         *int64
 	Score            float64
 	ContentTruncated bool
 	MatchedAllTerms  bool `json:"-"`
@@ -211,8 +212,16 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 		filter += " AND m.scope=?"
 		params = append(params, opts.Scope)
 	}
+	times, err := searchTimes(ctx, db)
+	if err != nil {
+		return nil, err
+	}
 	if opts.Since > 0 {
-		filter += " AND m.created_at>=?"
+		if times.source {
+			filter += " AND COALESCE(t.source_at,m.created_at)>=?"
+		} else {
+			filter += " AND m.created_at>=?"
+		}
 		params = append(params, opts.Since)
 	}
 	if opts.ExcludeDocuments {
@@ -226,26 +235,22 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 		filter += " AND (m.scope='global' OR m.source IN " + localSources + " OR EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=?))"
 		params = append(params, opts.SourceDB)
 	}
-	hasUpdatedAt, err := hasUpdatedAtColumn(ctx, db)
-	if err != nil {
-		return nil, err
-	}
 	fetch := opts.Limit * searchOverfetch
 	var found []searchCandidate
 	if len(terms) == 0 {
-		found, err = searchCandidates(ctx, db, hasUpdatedAt, "", filter, params, nil, fetch, false)
+		found, err = searchCandidates(ctx, db, times, "", filter, params, nil, fetch, false)
 	} else {
 		// Memories containing every word form the first tier. Only when that
 		// tier cannot fill the window are any-word matches added, excluding
 		// the rows already selected, so the cost stays near one OR query.
-		found, err = searchCandidates(ctx, db, hasUpdatedAt, strings.Join(quoteTerms(terms), " "), filter, params, nil, fetch, true)
+		found, err = searchCandidates(ctx, db, times, strings.Join(quoteTerms(terms), " "), filter, params, nil, fetch, true)
 		if err == nil && len(terms) > 1 && len(found) < fetch {
 			exclude := make([]any, len(found))
 			for i, c := range found {
 				exclude[i] = c.rowid
 			}
 			var partial []searchCandidate
-			partial, err = searchCandidates(ctx, db, hasUpdatedAt, anyTermQuery(terms), filter, params, exclude, fetch-len(found), false)
+			partial, err = searchCandidates(ctx, db, times, anyTermQuery(terms), filter, params, exclude, fetch-len(found), false)
 			found = append(found, partial...)
 		}
 	}
@@ -268,9 +273,6 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 	now := opts.Now.UnixMilli()
 	for i := range found {
 		c := &found[i]
-		if c.recencyAt == 0 {
-			c.recencyAt = c.CreatedAt
-		}
 		relevance := 1.0
 		if len(terms) > 0 {
 			relevance = 0
@@ -301,8 +303,8 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 		if a.Score != b.Score {
 			return a.Score > b.Score
 		}
-		if a.CreatedAt != b.CreatedAt {
-			return a.CreatedAt > b.CreatedAt
+		if a.recencyAt != b.recencyAt {
+			return a.recencyAt > b.recencyAt
 		}
 		return a.ID < b.ID
 	})
@@ -382,111 +384,99 @@ type searchCandidate struct {
 	recencyAt    int64
 }
 
-// searchCandidates selects up to limit memories matching the FTS expression
-// match (or the most recent ones when match is empty). Candidates are ranked
-// on index columns first; content is read only for the selected rows.
 type searchReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
 var (
-	updatedAtCacheMu sync.Mutex
-	updatedAtCache   = map[weak.Pointer[sql.DB]]bool{}
+	searchTimesCacheMu sync.Mutex
+	searchTimesCache   = map[weak.Pointer[sql.DB]]timeColumns{}
 )
 
-func cacheUpdatedAt(db *sql.DB, has bool) {
+type timeColumns struct{ updated, source bool }
+
+func cacheSearchTimes(db *sql.DB, has timeColumns) {
 	if db == nil {
 		return
 	}
 	wp := weak.Make(db)
-	updatedAtCacheMu.Lock()
-	_, existed := updatedAtCache[wp]
-	updatedAtCache[wp] = has
-	updatedAtCacheMu.Unlock()
+	searchTimesCacheMu.Lock()
+	_, existed := searchTimesCache[wp]
+	searchTimesCache[wp] = has
+	searchTimesCacheMu.Unlock()
 	if !existed {
 		runtime.AddCleanup(db, func(k weak.Pointer[sql.DB]) {
-			updatedAtCacheMu.Lock()
-			delete(updatedAtCache, k)
-			updatedAtCacheMu.Unlock()
+			searchTimesCacheMu.Lock()
+			delete(searchTimesCache, k)
+			searchTimesCacheMu.Unlock()
 		}, wp)
 	}
 }
 
-func forgetUpdatedAt(db *sql.DB) {
+func forgetSearchTimes(db *sql.DB) {
 	if db == nil {
 		return
 	}
 	wp := weak.Make(db)
-	updatedAtCacheMu.Lock()
-	delete(updatedAtCache, wp)
-	updatedAtCacheMu.Unlock()
+	searchTimesCacheMu.Lock()
+	delete(searchTimesCache, wp)
+	searchTimesCacheMu.Unlock()
 }
 
-func hasUpdatedAtColumn(ctx context.Context, db searchReader) (bool, error) {
+func searchTimes(ctx context.Context, db searchReader) (timeColumns, error) {
 	sqlDB, isDB := db.(*sql.DB)
 	if isDB {
 		wp := weak.Make(sqlDB)
-		updatedAtCacheMu.Lock()
-		cached, ok := updatedAtCache[wp]
-		updatedAtCacheMu.Unlock()
+		searchTimesCacheMu.Lock()
+		cached, ok := searchTimesCache[wp]
+		searchTimesCacheMu.Unlock()
 		if ok {
 			return cached, nil
 		}
 	}
-	// Schema version 6 introduced updated_at on memories; check user_version
-	// first so modern databases avoid running pragma_table_info('memories').
-	verRows, err := db.QueryContext(ctx, "PRAGMA user_version")
+	// Read-only searches can open older indexes without migrating them.
+	rows, err := db.QueryContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM pragma_table_info('memories') WHERE name='updated_at'),
+		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_source_times')`)
 	if err != nil {
-		return false, err
-	}
-	var userVersion int
-	if verRows.Next() {
-		if err := verRows.Scan(&userVersion); err != nil {
-			verRows.Close()
-			return false, err
-		}
-	}
-	verErr := verRows.Err()
-	verRows.Close()
-	if verErr != nil {
-		return false, verErr
-	}
-	if userVersion >= 6 {
-		if isDB {
-			cacheUpdatedAt(sqlDB, true)
-		}
-		return true, nil
-	}
-	rows, err := db.QueryContext(ctx, "SELECT count(*) FROM pragma_table_info('memories') WHERE name='updated_at'")
-	if err != nil {
-		return false, err
+		return timeColumns{}, err
 	}
 	defer rows.Close()
-	var count int
+	var has timeColumns
 	if rows.Next() {
-		if err := rows.Scan(&count); err != nil {
-			return false, err
+		if err := rows.Scan(&has.updated, &has.source); err != nil {
+			return timeColumns{}, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return false, err
+		return timeColumns{}, err
 	}
-	has := count > 0
 	if isDB {
-		cacheUpdatedAt(sqlDB, has)
+		cacheSearchTimes(sqlDB, has)
 	}
 	return has, nil
 }
 
 const searchContentFetchChars = 65537
 
-func searchCandidates(ctx context.Context, db searchReader, hasUpdatedAt bool, match, filter string, params, exclude []any, limit int, matchedAllTerms bool) ([]searchCandidate, error) {
-	updatedExpr := "m.created_at"
-	orderExpr := "m.created_at DESC, m.id"
-	if hasUpdatedAt {
-		updatedExpr = "COALESCE(m.updated_at,m.created_at)"
-		orderExpr = "COALESCE(m.updated_at,m.created_at) DESC, m.id"
+// searchCandidates selects up to limit memories matching the FTS expression
+// match (or the most recent ones when match is empty). Candidates are ranked
+// on index columns first; content is read only for the selected rows.
+func searchCandidates(ctx context.Context, db searchReader, times timeColumns, match, filter string, params, exclude []any, limit int, matchedAllTerms bool) ([]searchCandidate, error) {
+	// Order the candidate window itself by the same timestamps as the final
+	// ranking. A large backfill could otherwise evict the newest turn.
+	sourceExpr, sourceJoin := "NULL", ""
+	recency := "m.created_at"
+	if times.updated {
+		recency = "COALESCE(m.updated_at,m.created_at)"
 	}
+	if times.source {
+		sourceExpr = "t.source_at"
+		sourceJoin = " LEFT JOIN memory_source_times t ON t.memory_id=m.id"
+		recency = "COALESCE(t.source_at," + recency + ")"
+	}
+	timeFields := sourceExpr + " AS source_at, " + recency + " AS recency"
+	order := "recency DESC, m.id LIMIT ?"
 	var candidates string
 	var args []any
 	if len(exclude) > 0 {
@@ -494,16 +484,16 @@ func searchCandidates(ctx context.Context, db searchReader, hasUpdatedAt bool, m
 		params = append(append([]any{}, params...), exclude...)
 	}
 	if match == "" {
-		candidates = `SELECT m.rowid AS rid, 0.0 AS rank FROM memories m WHERE 1=1` + filter + ` ORDER BY ` + orderExpr + ` LIMIT ?`
+		candidates = `SELECT m.rowid AS rid, 0.0 AS rank, ` + timeFields + ` FROM memories m` + sourceJoin + ` WHERE 1=1` + filter + ` ORDER BY ` + order
 		args = append(append(args, params...), limit)
 	} else {
-		candidates = `SELECT m.rowid AS rid, bm25(memory_fts) AS rank FROM memory_fts JOIN memories m ON m.rowid=memory_fts.rowid
-			WHERE memory_fts MATCH ?` + filter + ` ORDER BY rank, m.created_at DESC, m.id LIMIT ?`
+		candidates = `SELECT m.rowid AS rid, bm25(memory_fts) AS rank, ` + timeFields + ` FROM memory_fts JOIN memories m ON m.rowid=memory_fts.rowid` + sourceJoin +
+			` WHERE memory_fts MATCH ?` + filter + ` ORDER BY rank, ` + order
 		args = append(append(append(args, match), params...), limit)
 	}
 	query := `WITH c AS (` + candidates + `)
 		SELECT c.rid, c.rank, m.id, m.scope, substr(m.content,1,?), length(m.content)>?, substr(m.content,-?),
-		COALESCE(m.source,''), COALESCE(m.session_id,''), COALESCE(m.turn_id,''), m.created_at, ` + updatedExpr + `
+		COALESCE(m.source,''), COALESCE(m.session_id,''), COALESCE(m.turn_id,''), m.created_at, c.source_at, c.recency
 		FROM c JOIN memories m ON m.rowid=c.rid`
 	args = append(args, searchContentFetchChars, searchContentFetchChars, dedupTailChars)
 	rows, err := db.QueryContext(ctx, query, args...)
@@ -515,7 +505,7 @@ func searchCandidates(ctx context.Context, db searchReader, hasUpdatedAt bool, m
 	for rows.Next() {
 		c := searchCandidate{SearchResult: SearchResult{MatchedAllTerms: matchedAllTerms}}
 		var rank float64
-		if err := rows.Scan(&c.rowid, &rank, &c.ID, &c.Scope, &c.Content, &c.rawTruncated, &c.tail, &c.Source, &c.SessionID, &c.TurnID, &c.CreatedAt, &c.recencyAt); err != nil {
+		if err := rows.Scan(&c.rowid, &rank, &c.ID, &c.Scope, &c.Content, &c.rawTruncated, &c.tail, &c.Source, &c.SessionID, &c.TurnID, &c.CreatedAt, &c.SourceAt, &c.recencyAt); err != nil {
 			return nil, err
 		}
 		// SQLite's bm25() is negative; larger magnitude is more relevant.

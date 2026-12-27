@@ -40,10 +40,12 @@ everywhere.
    contain only some of the words. Content is read only for those candidates.
 2. **Tiers.** Memories containing every word always rank above partial matches.
 3. **Score.** Within a tier, the score is a blend of
-   - 75% text relevance: the SQLite FTS5 BM25 score, normalized against the best
-     candidate;
-   - 15% recency, with a 30-day half-life counted from the memory's last update;
-   - 10% a fixed boost for manual and MCP notes.
+   - 75% text relevance from the SQLite FTS5 BM25 score, normalized against the
+     best candidate
+   - 15% recency, with a 30-day half-life counted from the start of an imported
+     turn or session header when available, otherwise from the memory's last
+     update
+   - 10% fixed boost for manual and MCP notes
 
    Ties are broken deterministically by recency and ID.
 4. **Duplicates.** Near-duplicates collapse to the best-ranked copy. Two memories
@@ -68,8 +70,10 @@ cannot bypass the current redaction rules.
 ### Filters
 
 - `scope` (MCP `brain_search`, `workspace query --scope`) is an exact match.
-- `since` (MCP `brain_search`) keeps memories created at or after an RFC3339 time or
-  within a relative age such as `90m`, `36h` or `7d`.
+- `since` (MCP `brain_search`) accepts an RFC3339 time or a relative age such as
+  `90m`, `36h` or `7d`. It compares the cutoff with the recorded start
+  (`source_at`) of an imported turn or session header when available, otherwise
+  with the memory's creation time (`created_at`). Both fields use Unix milliseconds.
 - `context --trace-db` limits imported memories to one Trace source; manual and MCP
   notes and memories with the scope `global` stay visible.
 

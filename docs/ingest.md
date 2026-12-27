@@ -36,8 +36,14 @@ Each imported memory has the source `trace-import` and keeps its `session_id` an
   meanwhile waits for one batch and not for the whole import. An import that is
   interrupted keeps what it stored. The next one stores what is missing first, then
   compares the rest. Until then, searches see a part of the history.
-- **Deletions follow the source.** Once it has read the whole source, a refresh removes imported memories whose source
-  session or turn was deleted. Manual and MCP notes are never removed by a refresh.
+- **Deletions follow the source.** After reading the whole source, a refresh
+  removes imported memories whose session or turn was deleted. Deleted sessions
+  also lose their extracted summaries. Manual and MCP notes stay in place.
+- **Timing.** The next import fills in start times for existing session headers.
+  When the source records a start time, [keyword search](search.md) uses it for
+  both turns and headers. Changing only a turn’s start time leaves the imported
+  turn count unchanged. A session header includes the time in its text, so a
+  corrected header counts as an import.
 - **Bounded.** Turn text is redacted before it is cut. A turn that exceeds the
   64 KiB memory budget keeps its beginning and end around an explicit
   `bytes omitted` notice, and invalid UTF-8 is replaced, so one oversized turn never
@@ -91,9 +97,14 @@ Behavior and limits:
 - The agent command has a 30-second timeout. On timeout its whole process group is
   stopped. Standard output is capped at 64 KiB and standard error at 4 KiB; a
   command that exceeds either fails for that session.
-- No database transaction is held while the agent runs. After it returns,
-  `extract` checks again that the sampled evidence is unchanged before it writes,
-  so a concurrent refresh cannot commit a stale summary.
+- The agent runs with the Trace and Brain databases released. When it returns,
+  `extract` samples the same bounded, redacted evidence again and discards the
+  answer if that sample changed or the session disappeared. It reports the
+  number of deferred sessions. Run `extract` again or let `watch` retry them.
+  Edits outside the sample or after this check can still require a later run.
+- A completed extraction removes summaries for sessions missing from the same
+  source at the start of the scan. For sessions that still exist, `extract` or
+  `watch` updates the summary. An ordinary `refresh` never runs the agent.
 - Sessions whose evidence and agent command are unchanged are skipped, without
   running the agent. Changing the agent command extracts every session again.
 - Each session commits independently. A failure is reported and leaves earlier

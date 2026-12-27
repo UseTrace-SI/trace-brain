@@ -166,3 +166,20 @@ func TestWorkspaceSearchBoundedParallelAndPartialTimeout(t *testing.T) {
 		t.Fatalf("expected context.Canceled on canceled ctx, got %v", err)
 	}
 }
+
+func TestWorkspaceRanksEqualMatchesByEventTime(t *testing.T) {
+	original := readWorkspaceSource
+	t.Cleanup(func() { readWorkspaceSource = original })
+	readWorkspaceSource = func(_ context.Context, path string, _ store.SearchOpts) ([]store.SearchResult, error) {
+		if path == "backfill" {
+			start := int64(100)
+			return []store.SearchResult{{ID: "old", CreatedAt: 300, SourceAt: &start}}, nil
+		}
+		return []store.SearchResult{{ID: "new", CreatedAt: 200}}, nil
+	}
+	sources := []Source{{label: "a", path: "backfill"}, {label: "b", path: "new"}}
+	result, err := Search(context.Background(), sources, "retry", "project", 2)
+	if err != nil || len(result.Memories) != 2 || result.Memories[0].ID != "new" || result.Memories[1].eventTime() != 100 {
+		t.Fatalf("workspace order: %+v, %v", result, err)
+	}
+}

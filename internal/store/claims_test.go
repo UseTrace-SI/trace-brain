@@ -438,3 +438,24 @@ func TestLearnedClaimsAreModelScopedAndSkipsRecheckContent(t *testing.T) {
 		t.Fatal("skipped memory stays pending")
 	}
 }
+
+func TestLearnedExtractionDoesNotSaveClaimsAfterScopeChange(t *testing.T) {
+	ctx := context.Background()
+	db := claimsDB(t)
+	quote := "Use SQLite for storage."
+	if err := Remember(ctx, db, "note", "project", quote, "manual", 100); err != nil {
+		t.Fatal(err)
+	}
+	model := LearnedExtractor("example", "v1")
+	selected := pendingFor(t, db, model)[0]
+	if err := Update(ctx, db, "note", "personal", quote, 200); err != nil {
+		t.Fatal(err)
+	}
+	claims := []extract.Claim{{Subject: "storage", Predicate: "uses", Object: "sqlite", Quote: quote}}
+	if got := applyLearned(t, db, selected, model, claims, 300, false); got.Added != 0 || got.Changed != 1 {
+		t.Fatalf("accepted claims for the wrong scope: %+v", got)
+	}
+	if pending := pendingFor(t, db, model); len(pending) != 1 || pending[0].Scope != "personal" {
+		t.Fatalf("new scope no longer pending: %+v", pending)
+	}
+}

@@ -43,7 +43,12 @@ func TestBrainSearchReturnsRankedMemoriesWithProvenance(t *testing.T) {
 		('turn','turns','Turn t: fixing flaky test in CI','trace-import','s1','t1',?),
 		('old','turns','tests were flaky last year','trace-import','s0','t0',?),
 		('other','docs','the cat sat on the mat','document','','',?)`,
-		now.Add(-2*time.Hour).UnixMilli(), now.Add(-400*24*time.Hour).UnixMilli(), now.UnixMilli()); err != nil {
+		now.Add(-2*time.Hour).UnixMilli(), now.UnixMilli(), now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	// Imported today, recorded a year ago. The response carries both times.
+	start := now.Add(-400 * 24 * time.Hour).UnixMilli()
+	if _, err := db.Exec("INSERT INTO memory_source_times VALUES('old',?)", start); err != nil {
 		t.Fatal(err)
 	}
 	client := connectTestClient(t, NewServer(db))
@@ -78,7 +83,8 @@ func TestBrainSearchReturnsRankedMemoriesWithProvenance(t *testing.T) {
 	if turn == nil || turn.Source != "trace-import" || turn.SessionID != "s1" || turn.TurnID != "t1" || turn.Scope != "turns" || turn.CreatedAt == 0 {
 		t.Fatalf("provenance missing: %+v", out.Memories)
 	}
-	if out.Memories[len(out.Memories)-1].ID != "old" {
+	old := out.Memories[len(out.Memories)-1]
+	if old.ID != "old" || old.CreatedAt != now.UnixMilli() || old.SourceAt == nil || *old.SourceAt != start {
 		t.Fatalf("year-old match should rank last: %+v", out.Memories)
 	}
 	if out, _ = call(map[string]any{"query": "flaky", "since": "7d"}); len(out.Memories) != 2 || out.Since == 0 {

@@ -190,7 +190,7 @@ func TestImportStoresAChangedTurnTime(t *testing.T) {
 		t.Errorf("report: %q", got)
 	}
 	var times string
-	if err := db.QueryRow("SELECT group_concat(source_at) FROM (SELECT source_at FROM memory_source_times ORDER BY source_at)").Scan(&times); err != nil || times != "1000,5000" {
+	if err := db.QueryRow("SELECT group_concat(source_at) FROM (SELECT source_at FROM memory_source_times ORDER BY source_at)").Scan(&times); err != nil || times != "1,1000,5000" {
 		t.Errorf("times: %q %v", times, err)
 	}
 }
