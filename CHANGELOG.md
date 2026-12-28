@@ -11,6 +11,11 @@ distributed with the bundle before this file existed are not listed here.
 
 ### Added
 
+- Keyword retrieval rewards nearby words and recognizes alternate spellings
+  of code identifiers. Long results and compact MCP previews show the
+  matching passage when possible. Duplicate detection compares the middle
+  of a redacted memory, preserving distinct decisions in similar notes.
+
 - Keyword `context`, `brain_search` and workspace results include `source_at`
   when Trace recorded a start time. `created_at` still records when Brain
   created the memory.

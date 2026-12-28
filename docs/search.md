@@ -30,6 +30,11 @@ everywhere.
 - Common stopwords ("the", "of", "what", ...) are ignored unless the query contains
   nothing else. Negations such as "not" are kept.
 - A query may be up to 4,096 bytes and uses at most 16 words.
+- A camel-case or snake-case identifier also matches its alternate spelling.
+  For example, `parseHTTPHeader` matches `parse_http_header` and the adjacent
+  words “parse HTTP header”. The parts must stay in order. This expansion
+  applies to ASCII identifiers of at most 128 bytes with two to six parts
+  of at least two characters each. It does not expand a plain prefix.
 - An empty query, where it is allowed (`context`, `brain_search`), lists the most
   recent memories.
 
@@ -47,14 +52,24 @@ everywhere.
      update
    - 10% fixed boost for manual and MCP notes
 
-   Ties are broken deterministically by recency and ID.
+   FTS5 gives additional weight to tightly grouped terms before the
+   candidate limit. A query for `retry budget` also rewards “retry the
+   budget”. The proximity check accepts either order. Ties are broken
+   deterministically by recency and ID.
 4. **Duplicates.** Near-duplicates collapse to the best-ranked copy. Two memories
    are near-duplicates when they have the same scope and the same text, compared
-   over the 2,048-character snippet and the last 256 characters, ignoring only
+   over the bounded redacted memory, ignoring only
    letter case, whitespace and the digits of redaction markers. Memories that
    differ only in a redacted secret of the same kind at the same position are
    therefore merged. Punctuation and symbols are significant, so "x > y" and
    "x < y" stay distinct.
+5. **Excerpts.** Long keyword results use a window covering as many distinct
+   literal query words as possible. An ellipsis at the start signals omitted
+   text. A listing by time, a warning in the original prefix or a match
+   found only by stemming keeps the original prefix. Both boundaries respect
+   redaction markers. For oversized legacy rows Brain reads up to 65,537
+   characters and uses the last 256 characters as an extra duplicate check.
+   Compact MCP search also selects its short excerpt after redaction.
 
 ### Limits
 

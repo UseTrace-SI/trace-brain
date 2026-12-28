@@ -254,3 +254,24 @@ func TestBrainSearchCompactProgressiveDisclosure(t *testing.T) {
 		t.Fatalf("compact preview should collapse whitespace: %q", m.Content)
 	}
 }
+
+func TestCompactSearchKeepsEvidenceAndRedaction(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/m.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	note := strings.Repeat("old plan ", 300) + "<private>hidden</private> 新しい cache decision: use local storage."
+	if err := store.Remember(ctx, db, "chosen", "project", note, "manual", time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	_, out, err := New(db).search(ctx, nil, searchInput{Query: "cache decision", Compact: true})
+	if err != nil || len(out.Memories) != 1 {
+		t.Fatalf("compact search: %v, %v", out, err)
+	}
+	m := out.Memories[0]
+	if !m.ContentTruncated || len([]rune(m.Content)) > 123 || !strings.Contains(m.Content, "cache decision: use local storage") || strings.Contains(m.Content, "hidden") || strings.Count(m.Content, "⟨") != strings.Count(m.Content, "⟩") {
+		t.Fatalf("lost evidence or split a marker: %q", m.Content)
+	}
+}

@@ -305,10 +305,10 @@ func recallCmd() *cobra.Command {
 		return nil
 	}}
 	cmd.Long = `Search memories by keyword. Words are matched literally with English
-stemming ("test" finds "tests"); common stopwords are ignored; memories
-containing every word rank first, then by relevance, recency and a boost for
-manual notes. Near-duplicates are collapsed. Prints "[id] scope: content" with
-content capped at 2,048 characters.`
+stemming ("test" finds "tests"). Common stopwords are ignored. Code identifiers
+can match camel case or underscores. Memories containing every word rank first,
+then by relevance, including word proximity, recency and a manual note boost.
+Prints "[id] scope: content" with redacted excerpts of up to 2,048 characters.`
 	cmd.Example = `  trace-brain recall flaky tests
   trace-brain recall "database migration"`
 	cmd.Flags().StringVar(&recencyWeight, "recency-weight", "", "recency term weight (default 0.15)")

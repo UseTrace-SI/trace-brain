@@ -221,7 +221,13 @@ the MCP search tools) uses the same search path:
    half-life (15%) and a boost for manual and MCP notes (10%). For imported turns
    and session headers, recency uses the recorded start when available. Importing
    an old repository today keeps its history in chronological context.
-4. Near-duplicates collapse to the best-ranked copy.
+4. Near-duplicates collapse to the best-ranked copy. The comparison includes
+   the middle of the note, so distinct decisions with the same introduction
+   and footer can both appear.
+
+Terms close together contribute more to keyword relevance. A search for
+`parseHTTPHeader` also finds `parse_http_header` and “parse HTTP header”.
+Long notes show a redacted excerpt around matching words where possible.
 
 Results are capped at 50 memories with 2,048-character snippets. The recency weight
 and half-life can be changed per command. For meaning-based retrieval you can index
