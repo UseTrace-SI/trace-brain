@@ -197,7 +197,14 @@ func distinctTransitions(items []ReviewPair) []ReviewPair {
 // An exception marker lowers confidence. It never upgrades a claim to a
 // conflict. Ordinary non-exclusive values, distinct subjects and distinct
 // scopes remain independent.
-var conditionalEvidence = regexp.MustCompile(`(?i)\b(except|unless|only|legacy|fallback|otherwise|temporar(?:y|ily)|if|when|provided that|as long as|in (?:dev|development|staging|production|tests?|ci)|on (?:windows|linux|macos|darwin))\b`)
+var conditionalEvidence = regexp.MustCompile(`(?i)\b(?:except|unless|only|legacy|fallback|otherwise|temporar(?:y|ily)|` +
+	`if|when|provided that|as long as|in (?:dev|development|staging|production|tests?|ci)|` +
+	`on (?:windows|linux|macos|darwin)|exclusively|(?:limited|restricted|confined) to|just (?:for|in|on|during|until))\b`)
+
+// A fronted qualifier can limit the decision to a particular environment,
+// customer or period. Require a clause boundary and keep it in one sentence.
+// An ordinary purpose such as "We use X for builds" has no such clause.
+var scopedClause = regexp.MustCompile(`(?i)(?:^|[.!?;] +)(?:for|in|on|during|within|outside|under) [^,.!?;]{1,96}, +(?:we|the team|our team|this project|the project)\b`)
 
 func cleanReviewText(text string) string {
 	text = redact.SanitizeHiddenControls((redact.Redactor{}).Text(text))
@@ -210,7 +217,7 @@ func reviewEvidence(e ReviewEvidence, content string) (ReviewEvidence, bool) {
 	e.Caution = len(redact.DetectInjection(content)) > 0
 	clean := cleanReviewText(content)
 	e.Quote, e.Clipped = EvidenceSnippet(clean, DisplayTerms(e.Object+" "+e.Subject), previewQuote)
-	return e, conditionalEvidence.MatchString(clean)
+	return e, conditionalEvidence.MatchString(clean) || scopedClause.MatchString(clean)
 }
 
 func (s *previewScan) loadFacts(ctx context.Context, tx *sql.Tx, schema claimSchema) error {

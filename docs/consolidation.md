@@ -86,7 +86,11 @@ backdated import, a removal or a change to historical validity.
 For example, “We use PostgreSQL for storage” and “We use SQLite for
 storage. Only for local tests.” flag a possible exception. Neither is
 removed. Separate roles and compatible dependencies stay independent.
-The deterministic English rules can miss paraphrases and subtle conditions.
+The review also flags limits such as “during migration, we use…” and
+“restricted to mobile builds” in a local note. The deterministic English
+rules can miss paraphrases and subtle conditions. For example, “Scheduling
+has moved to Temporal” may leave no comparison for an earlier cron decision.
+An empty result does not establish that the notes agree.
 The result reports the nearest competing decision for each transition.
 These comparisons are observations. They have no apply command. Use
 `consolidate scan` separately to create eligible proposals for review.

@@ -245,6 +245,41 @@ func TestPreviewKeepsLocalExceptionsAfterExtraction(t *testing.T) {
 	}
 }
 
+func TestPreviewScopedQualifications(t *testing.T) {
+	for _, text := range []string{
+		"For our partner builds, we use GCC for compilation.",
+		"During migration, the team uses GCC for compilation.",
+		"We use GCC for compilation. Just for the embedded target.",
+		"We use GCC for compilation. Restricted to mobile devices.",
+		"We use GCC for compilation. Applies to Android builds exclusively.",
+	} {
+		t.Run(text, func(t *testing.T) {
+			db := consolidationDB(t)
+			seedNote(t, db, "a", "We use clang for compilation.", 10)
+			seedNote(t, db, "b", text, 20)
+			for _, extracted := range []bool{false, true} {
+				if extracted {
+					extractAll(t, db, 120)
+				}
+				p := previewAt(t, db, PreviewOptions{})
+				if p.Total != 1 || p.Items[0].Kind != "exception" || p.Items[0].Later.Quote != text {
+					t.Fatalf("extracted=%t, lost qualification %+v", extracted, p)
+				}
+			}
+		})
+	}
+	for _, text := range []string{
+		"We use clang for builds. We use GCC for the demo.",
+		"For builds we use GCC for compilation.",
+		"We just use GCC for compilation.",
+		"Onboarding is complete. We use GCC for compilation.",
+	} {
+		if _, conditional := reviewEvidence(ReviewEvidence{}, text); conditional {
+			t.Errorf("unexpected qualification in %q", text)
+		}
+	}
+}
+
 func TestPreviewRulesDoNotReopenRetractedFacts(t *testing.T) {
 	db := consolidationDB(t)
 	seedNote(t, db, "a", "We use Jest for tests.", 10)
