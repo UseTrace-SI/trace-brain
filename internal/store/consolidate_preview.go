@@ -34,6 +34,7 @@ type ReviewEvidence struct {
 	ValidFrom  int64  `json:"valid_from"`
 	RecordedAt int64  `json:"recorded_at"`
 	Quote      string `json:"quote"`
+	Requested  bool   `json:"requested,omitempty"`
 	Clipped    bool   `json:"clipped,omitempty"`
 	Caution    bool   `json:"caution,omitempty"`
 }
@@ -72,9 +73,11 @@ const (
 
 type reviewClaim struct {
 	openClaim
-	evidence    ReviewEvidence
-	conditional bool
-	closedAt    sql.NullInt64
+	evidence      ReviewEvidence
+	conditional   bool
+	closedAt      sql.NullInt64
+	localAt       int64  // timestamp of the actual local note supporting an extracted claim
+	requestedFrom string // a proposed replacement requires this earlier value
 }
 
 type previewScan struct {
@@ -274,15 +277,15 @@ func (s *previewScan) loadFacts(ctx context.Context, tx *sql.Tx, schema claimSch
 			Subject: cleanReviewText(f.Subject), Predicate: cleanReviewText(f.Predicate), Object: cleanReviewText(f.Object), ValidFrom: f.ValidFrom, RecordedAt: f.RecordedAt}, content)
 		c := openClaim{id: f.ID, scope: f.Scope, subject: f.Subject, predicate: f.Predicate, object: f.Object,
 			validFrom: f.ValidFrom, recorded: f.RecordedAt, exclusive: f.Exclusive, extracted: f.Origin == OriginExtracted}
-		s.claims = append(s.claims, reviewClaim{c, e, conditional, row.closedAt})
+		s.claims = append(s.claims, reviewClaim{openClaim: c, evidence: e, conditional: conditional, closedAt: row.closedAt})
 	}
 	return rows.Err()
 }
 
 // Read plain user notes as well as indexed assertions. Running the offline
 // rules in memory means a first review needs neither a model nor an index
-// refresh. Don't re-derive claims on notes that already have extraction
-// state or persisted claims, including retracted ones.
+// refresh. A note with no claims after deterministic extraction can still
+// supply a review-only phrasing. Never revive persisted or withdrawn claims.
 func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool, at string) error {
 	linked := make(map[string][]int)
 	for i, c := range s.claims {
@@ -298,11 +301,17 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='fact_extraction_state')`).Scan(&state); err != nil {
 		return err
 	}
+	checked := "NULL"
+	var args []any
 	if state {
-		known += " OR EXISTS(SELECT 1 FROM fact_extraction_state x WHERE x.memory_id=m.id)"
+		known += ` OR EXISTS(SELECT 1 FROM fact_extraction_state x WHERE x.memory_id=m.id
+ AND (x.extractor<>? OR x.version<>? OR x.claims<>0 OR x.extracted_at NOT BETWEEN 0 AND ?))`
+		checked = "(SELECT x.content_hash FROM fact_extraction_state x WHERE x.memory_id=m.id AND x.extractor=?)"
+		args = append(args, ExtractorRules, extract.RulesVersion, s.opts.Now, ExtractorRules)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT m.id,substr(m.content,1,65537),`+at+` AS learned,`+known+` FROM memories m
- WHERE m.source IN ('manual','mcp') AND m.scope=? AND `+at+`<=? ORDER BY learned DESC,m.id DESC LIMIT 10001`, s.opts.Scope, s.opts.Now)
+	args = append(args, s.opts.Scope, s.opts.Now)
+	rows, err := tx.QueryContext(ctx, `SELECT m.id,substr(m.content,1,65537),`+at+` AS learned,`+known+","+checked+` FROM memories m
+ WHERE m.source IN ('manual','mcp') AND m.scope=? AND `+at+`<=? ORDER BY learned DESC,m.id DESC LIMIT 10001`, args...)
 	if err != nil {
 		return err
 	}
@@ -316,7 +325,8 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 		var id, content string
 		var learned int64
 		var claimed bool
-		if err := rows.Scan(&id, &content, &learned, &claimed); err != nil {
+		var checkedHash sql.NullString
+		if err := rows.Scan(&id, &content, &learned, &claimed, &checkedHash); err != nil {
 			return err
 		}
 		size += len(content) + len(id)
@@ -345,6 +355,7 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 			// bodies are never read by the local note query.
 			for _, i := range linked[id] {
 				c := &s.claims[i]
+				c.localAt = learned
 				c.evidence.Caution = c.evidence.Caution || note.Caution
 				if conditional {
 					c.conditional = true
@@ -357,7 +368,18 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 			}
 			continue
 		}
-		candidates, _ := normalizeClaims(s.opts.Scope, content, extract.Rules(extract.Input{Text: content}))
+		derived := extract.Rules(extract.Input{Text: content})
+		var requestedFrom string
+		if len(derived) == 0 {
+			choice, prior := extract.ReviewChoice(content, conditional)
+			if choice.Subject == "" || (checkedHash.Valid && checkedHash.String != extractionHash(content)) {
+				continue
+			}
+			derived, requestedFrom = []extract.Claim{choice}, prior
+		} else if checkedHash.Valid {
+			continue // the prior pass deliberately did not store these rules
+		}
+		candidates, _ := normalizeClaims(s.opts.Scope, content, derived)
 		for _, candidate := range candidates {
 			if len(s.claims) >= 2*previewRows {
 				s.out.Truncated = true
@@ -365,6 +387,7 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 			}
 			e := note
 			e.Origin = "suggested"
+			e.Requested = requestedFrom != ""
 			e.Subject, e.Predicate, e.Object = cleanReviewText(candidate.Subject), candidate.Predicate, cleanReviewText(candidate.Object)
 			// Long notes show the matched sentence rather than an unrelated
 			// prefix. The flag keeps omitted qualifications visible to users.
@@ -373,7 +396,7 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 			}
 			c := openClaim{id: id, scope: s.opts.Scope, subject: candidate.Subject, predicate: candidate.Predicate, object: candidate.Object,
 				validFrom: learned, recorded: learned, exclusive: extract.Exclusive(candidate.Subject, candidate.Predicate)}
-			s.claims = append(s.claims, reviewClaim{openClaim: c, evidence: e, conditional: conditional})
+			s.claims = append(s.claims, reviewClaim{openClaim: c, evidence: e, conditional: conditional, requestedFrom: requestedFrom})
 		}
 	}
 	return rows.Err()
@@ -399,8 +422,12 @@ func (s *previewScan) describe(a, b reviewClaim) {
 		kind, reason = "exception", "A qualification may limit where one decision applies. Keep both until you check the exception."
 	case a.validFrom == b.validFrom:
 		kind, reason = "uncertain", "Both decisions start at the same time. Their order is unknown."
-	case a.recorded > b.recorded:
+	case a.recorded > b.recorded && !(a.extracted && a.localAt > 0 && a.localAt < b.recorded && b.evidence.Origin == "suggested"):
 		kind, reason = "uncertain", "The earlier decision was recorded later. Check the effective dates before deciding."
+	case b.requestedFrom != "":
+		kind, reason = "change", "The later note requests a replacement. Check whether the team made this change."
+	case a.recorded > b.recorded:
+		kind, reason = "change", "Brain extracted the older note after the newer note was written. Check whether the suggested change took effect."
 	case a.closedAt.Valid && b.evidence.FactID != "":
 		kind, reason = "changed", "Brain already treats the earlier claim as historical. Both sources are available for review."
 	case a.evidence.Origin == "suggested" || b.evidence.Origin == "suggested":
@@ -451,6 +478,9 @@ func (s *previewScan) compare(ctx context.Context) error {
 				return nil
 			}
 			a := history[i]
+			if b.requestedFrom != "" && (a.predicate != extract.Uses || a.object != b.requestedFrom) {
+				break // a request must name the most recent choice in this role
+			}
 			if a.predicate == b.predicate && a.object == b.object {
 				break
 			}
@@ -463,7 +493,9 @@ func (s *previewScan) compare(ctx context.Context) error {
 			}
 			break
 		}
-		prior[key] = append(history, b)
+		if b.requestedFrom == "" {
+			prior[key] = append(history, b)
+		}
 	}
 	return nil
 }

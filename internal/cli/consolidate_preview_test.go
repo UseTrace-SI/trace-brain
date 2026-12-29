@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -41,6 +42,32 @@ func TestConsolidatePreviewReadOnlyCLI(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("database changed %v", err)
+	}
+}
+
+func TestConsolidatePreviewRequest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "memory.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, note := range []string{"Our code formatter is Black.", "Replace Black with Ruff for code formatting."} {
+		if err := store.Remember(context.Background(), db, []string{"a", "b"}[i], "project", note, "manual", int64(10+i)); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	plain := string(runBrain(t, path, "consolidate", "preview"))
+	if !strings.Contains(plain, "  Request ") || !strings.Contains(plain, "ruff proposed for code formatting") || strings.Contains(plain, "uses ruff") {
+		t.Fatalf("misleading request details %s", plain)
+	}
+	raw := runBrain(t, path, "consolidate", "preview", "--json")
+	var p store.ConsolidationPreview
+	if err := json.Unmarshal(raw, &p); err != nil || len(p.Items) != 1 || p.Items[0].Earlier.Requested || !p.Items[0].Later.Requested {
+		t.Fatalf("missing request metadata %s %v", raw, err)
 	}
 }
 

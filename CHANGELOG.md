@@ -11,6 +11,14 @@ distributed with the bundle before this file existed are not listed here.
 
 ### Added
 
+- Decision review recognizes role and provider changes, migrations and
+  explicit replacement requests. A request needs a matching earlier
+  choice and cannot become evidence that a switch was completed. These
+  comparisons leave stored facts and the proposal queue untouched.
+- Long keyword excerpts can preserve the original warning paragraphs
+  and show a separate later match inside the same character budget.
+  If no safe paragraph break fits, the original prefix is retained.
+
 - Keyword search gives short ordered phrases additional weight before
   selecting candidates. Long notes and compact MCP results can show the
   passage corresponding to a camel-case or snake-case query across

@@ -45,7 +45,8 @@ relevant.
 - Temporal facts: manual assertions with captured evidence, automatic offline rule
   extraction, validity time and recorded time, supersession and retraction.
 - A [local decision review](docs/consolidation.md#preview-decisions) compares
-  recent notes with earlier evidence and flags possible exceptions.
+  recent notes with earlier evidence, flags possible exceptions and
+  distinguishes a request to replace a tool from a recorded change.
 - A reversible consolidation queue: deterministic duplicate merges and claim
   supersessions, opt-in local-model synthesis, and session distillation, each
   reviewed before it is applied and undoable afterwards.

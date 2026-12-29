@@ -70,9 +70,13 @@ everywhere.
    literal query words as possible, preferring the complete short phrase
    when it fits. An identifier can anchor the excerpt on its adjacent
    components, including across spaces, underscores, line breaks or
-   punctuation. Scattered components do not count. An ellipsis at the
-   start signals omitted text. A listing by time, a warning in the original prefix or a match
-   found only by stemming keeps the original prefix. Both boundaries respect
+   punctuation. Scattered components do not count. An ellipsis signals
+   omitted text. A listing by time or a match found only by stemming keeps
+   the original prefix. If that prefix contains warnings, a result of at
+   least 512 characters can show a later match after a separate ellipsis
+   line. The first part keeps at least half the available space through
+   a paragraph break after the last warning. When either part does not
+   fit, the original prefix stays intact. All boundaries respect
    redaction markers. For oversized legacy rows Brain reads up to 65,537
    characters and uses the last 256 characters as an extra duplicate check.
    Compact MCP search also selects its short excerpt after redaction.

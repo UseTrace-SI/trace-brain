@@ -65,7 +65,9 @@ func consolidatePreviewCmd() *cobra.Command {
 			if e.FactID != "" {
 				fmt.Fprint(w, "  ", e.FactID)
 			}
-			if e.Subject != "" {
+			if e.Requested {
+				fmt.Fprintf(w, "  %s proposed for %s", e.Object, e.Subject)
+			} else if e.Subject != "" {
 				fmt.Fprintf(w, "  %s %s %s", e.Subject, e.Predicate, e.Object)
 			}
 			fmt.Fprintf(w, "\n    %q", e.Quote)
@@ -77,7 +79,11 @@ func consolidatePreviewCmd() *cobra.Command {
 		for _, p := range report.Items {
 			fmt.Fprintf(w, "\n%s · %s\n", p.Kind, p.Reason)
 			show("Earlier", p.Earlier)
-			show("Later  ", p.Later)
+			if p.Later.Requested {
+				show("Request", p.Later)
+			} else {
+				show("Later  ", p.Later)
+			}
 		}
 		if report.StaleOmitted > 0 {
 			fmt.Fprintf(w, "\nOmitted %d claims with stale or unavailable evidence.\n", report.StaleOmitted)

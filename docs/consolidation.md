@@ -76,7 +76,7 @@ backdated import, a removal or a change to historical validity.
 
 | Result | How to read it |
 | --- | --- |
-| `change` | The offline rules found two different answers for one role or opposite claims about the same value. Check the text. |
+| `change` | The offline rules found different answers for one role, opposite claims about a value or a request to replace a particular tool. Read the reason before drawing a conclusion. |
 | `changed` | A later assertion already ends an older extracted claim at read time. |
 | `conflict` | Two stored claims remain open and disagree. |
 | `exception` | Qualifying language, such as “only for local tests”, may allow both decisions to stand. |
@@ -88,15 +88,32 @@ storage. Only for local tests.” flag a possible exception. Neither is
 removed. Separate roles and compatible dependencies stay independent.
 The review also flags limits such as “during migration, we use…” and
 “restricted to mobile builds” in a local note. The deterministic English
-rules can miss paraphrases and subtle conditions. For example, “Scheduling
-has moved to Temporal” may leave no comparison for an earlier cron decision.
-An empty result does not establish that the notes agree.
+rules can miss paraphrases and subtle conditions. An empty result does not
+establish that the notes agree.
+
+For example, the review compares “We use cron for scheduling” with
+“Scheduling has moved to Temporal”. It can match “Our deployment provider
+is now Render” to an earlier deployment decision. It also recognizes
+“Replace Black with Ruff for code formatting” if the preceding choice
+for that role was Black. The CLI labels the later source `Request` and
+JSON sets `later.requested` to `true`. The target is a proposal, even
+if the pair also has a qualification or uncertain timing.
+If another decision follows, the review keeps Black
+as the earlier choice until a note actually records the switch.
+
+These extra phrasings are suggestions in the preview. They add no stored
+facts and cannot end an earlier fact. When a local note was processed
+after a later note was written, the comparison explains the difference
+between the recorded and effective dates. Equal start times stay uncertain.
 The result reports the nearest competing decision for each transition.
 These comparisons are observations. They have no apply command. Use
 `consolidate scan` separately to create eligible proposals for review.
 
 Local manual and MCP notes without stored claims or extraction state can
-be compared directly. For existing manual assertions the source must still
+be compared directly. The extra phrasings can also be considered when
+the current offline rules recorded zero claims for the same unchanged
+text and no other extractor has processed it. Existing claims, including
+withdrawn ones, prevent that fallback. For manual assertions the source must still
 match its evidence hash. An extracted claim needs its quote in the current
 source. Only the matched sentence can be returned from an import linked
 to the selected Trace database. The default is the current project's

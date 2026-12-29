@@ -3,6 +3,7 @@ package store
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/UseTrace-SI/trace-brain/internal/redact"
 )
@@ -139,9 +140,9 @@ func (p snippetPhrase) start(text []rune, at, floor int) int {
 	return at
 }
 
-// EvidenceSnippet selects a window in already redacted text. A recent
-// listing, a prefix containing warning signals or a stem-only match keeps
-// the original prefix. Never fetch a second, unredacted SQL substring.
+// EvidenceSnippet selects a window in already redacted text. A listing by
+// time or a stem-only match keeps the original prefix. A long, warned
+// prefix may share space with a later hit only after its last warning.
 func EvidenceSnippet(text string, terms []string, limit int) (string, bool) {
 	var phrase []string
 	if len(terms) >= 3 && len(terms) <= 6 {
@@ -152,7 +153,11 @@ func EvidenceSnippet(text string, terms []string, limit int) (string, bool) {
 
 func evidenceSnippet(text string, terms, phrase []string, limit int) (string, bool) {
 	lead, cut := truncateRedactedSnippet(text, limit)
-	if !cut || limit < 8 || len(terms) == 0 || len(redact.DetectInjection(lead)) > 0 {
+	if !cut || limit < 8 || len(terms) == 0 {
+		return lead, cut
+	}
+	warned := len(redact.DetectInjection(lead)) != 0
+	if warned && limit < 512 {
 		return lead, cut
 	}
 	terms = terms[:min(len(terms), maxQueryTerms)]
@@ -238,9 +243,28 @@ scan:
 	if end <= limit {
 		return lead, true
 	}
+	prefix := "… "
+	if warned {
+		// Keep at least half the original excerpt and the entire paragraph
+		// containing the last signal. Without a safe break, prefer the
+		// original to any split that could lose warning context.
+		head, _ := truncateRedactedSnippet(lead, limit-128-3)
+		stop := strings.LastIndex(head, "\n\n")
+		if stop < 0 || stop < redact.LastWarningEnd(lead) || utf8.RuneCountInString(head[:stop]) < limit/2 {
+			return lead, true
+		}
+		prefix = head[:stop] + "\n…\n"
+		width = limit - utf8.RuneCountInString(prefix)
+		if end-first > width {
+			return lead, true
+		}
+	}
 	// Keep a little context before the evidence, then use the rest of
 	// the space for its outcome. Advance past a marker at the left edge.
 	left := min(first-(width-(end-first))/3, len(runes)-width)
+	if warned && left < limit-width {
+		return lead, true
+	}
 	offset := len(string(runes[:left]))
 	if enclosingMarkerStart(text, offset) >= 0 {
 		close := strings.Index(text[offset:], redactionMarkerClose)
@@ -250,5 +274,8 @@ scan:
 		offset += close + len(redactionMarkerClose)
 	}
 	window, _ := truncateRedactedSnippet(text[offset:], width)
-	return "… " + window, true
+	if warned && (offset > len(string(runes[:first])) || offset+len(window) < len(string(runes[:end]))) {
+		return lead, true
+	}
+	return prefix + window, true
 }
