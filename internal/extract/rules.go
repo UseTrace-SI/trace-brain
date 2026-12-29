@@ -16,7 +16,7 @@ import (
 
 // RulesVersion identifies the rule set. Bump it whenever extraction output can
 // change so stored memories are re-extracted and obsolete claims retracted.
-const RulesVersion = "rules-v1"
+const RulesVersion = "rules-v2"
 
 const (
 	// MaxClaims bounds the claims taken from one memory.
@@ -391,7 +391,9 @@ func decide(s string) []Claim {
 		to, rest := value(group(m, 2), 3)
 		decided = switchClaims(add, roleAfterFor(rest), from, to)
 	}
-	if m := match(imperative); !decided && m != nil {
+	// A request to use one tool instead of another is not confirmation
+	// that either tool became the current choice. Keep plain "Use X for Y".
+	if m := match(imperative); !decided && m != nil && !ReplacementRequest(s) {
 		if tool, _ := value(group(m, 1), 3); tool != "" {
 			if role := roleName(group(m, 2)); role != "" {
 				add(role, Uses, strings.ToLower(tool))

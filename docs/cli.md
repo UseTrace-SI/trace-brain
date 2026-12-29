@@ -87,7 +87,7 @@ command the Trace daemon runs.
 | `--trace-db` | `.trace/trace.db` | Trace history database, opened read-only |
 
 ```json
-{"facts":{"extractor":"rules","version":"rules-v1","memories":0,"claims_added":0,"claims_retracted":0,"claims_unchanged":0,"conflicts_skipped":0,"retracted_not_restored":0,"claims_rejected":0,"claims_already_held":0,"memories_changed_during_extraction":0,"memories_skipped":0,"pending":0,"budget_exhausted":false},"protocol":1,"status":"ready"}
+{"facts":{"extractor":"rules","version":"rules-v2","memories":0,"claims_added":0,"claims_retracted":0,"claims_unchanged":0,"conflicts_skipped":0,"retracted_not_restored":0,"claims_rejected":0,"claims_already_held":0,"memories_changed_during_extraction":0,"memories_skipped":0,"pending":0,"budget_exhausted":false},"protocol":1,"status":"ready"}
 ```
 
 ### `extract [--agent CMD] [--trace-db PATH]`

@@ -101,6 +101,17 @@ if the pair also has a qualification or uncertain timing.
 If another decision follows, the review keeps Black
 as the earlier choice until a note actually records the switch.
 
+You can also write “Switch from Black to Ruff for code formatting” or
+“Please use Ruff instead of Black for code formatting”. Both forms need
+the same preceding choice. If the last decision named a different tool,
+the review leaves out the request. “For code formatting, we now use
+Ruff” and “Code formatting moved from Black to Ruff” describe a decision.
+A separate condition such as “Only for CI” still marks an exception.
+
+An older automatically extracted `Use … instead of …` claim is ignored
+in this preview. See [automatic extraction](facts.md#automatic-extraction)
+for when the current rules reconcile earlier claims.
+
 These extra phrasings are suggestions in the preview. They add no stored
 facts and cannot end an earlier fact. When a local note was processed
 after a later note was written, the comparison explains the difference
@@ -206,7 +217,7 @@ trace-brain consolidate distill   # or --session SES-... for one session
 
 The deterministic rules read imported turn memories of each session in source
 order, up to 500 turns per session and 100 sessions per run. Each turn is parsed
-with the same offline extractor as `setup` (`rules-v1`), keeping decisions,
+with the same offline extractor as `setup` (`rules-v2`), keeping decisions,
 constraints, preferences and dependency claims. Code-reference claims are left
 to the facts extractor.
 

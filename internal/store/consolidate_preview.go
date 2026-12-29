@@ -73,11 +73,12 @@ const (
 
 type reviewClaim struct {
 	openClaim
-	evidence      ReviewEvidence
-	conditional   bool
-	closedAt      sql.NullInt64
-	localAt       int64  // timestamp of the actual local note supporting an extracted claim
-	requestedFrom string // a proposed replacement requires this earlier value
+	evidence    ReviewEvidence
+	conditional bool
+	closedAt    sql.NullInt64
+	localAt     int64  // timestamp of the actual local note supporting an extracted claim
+	priorTool   string // a named predecessor must match the latest decision
+	ruleSource  bool   // only deterministic rule evidence can support a role-specific reading
 }
 
 type previewScan struct {
@@ -273,11 +274,17 @@ func (s *previewScan) loadFacts(ctx context.Context, tx *sql.Tx, schema claimSch
 			s.out.StaleOmitted++
 			continue
 		}
+		// Older rules treated a request with "instead of" as an accomplished
+		// change. A read-only preview cannot repair its history. Exclude
+		// that automatic claim until normal rules extraction reconciles it.
+		if f.Extractor == ExtractorRules && f.Predicate == extract.Uses && extract.ReplacementRequest(content) {
+			continue
+		}
 		e, conditional := reviewEvidence(ReviewEvidence{MemoryID: cleanReviewText(f.EvidenceID), FactID: f.ID, Origin: f.Origin,
 			Subject: cleanReviewText(f.Subject), Predicate: cleanReviewText(f.Predicate), Object: cleanReviewText(f.Object), ValidFrom: f.ValidFrom, RecordedAt: f.RecordedAt}, content)
 		c := openClaim{id: f.ID, scope: f.Scope, subject: f.Subject, predicate: f.Predicate, object: f.Object,
 			validFrom: f.ValidFrom, recorded: f.RecordedAt, exclusive: f.Exclusive, extracted: f.Origin == OriginExtracted}
-		s.claims = append(s.claims, reviewClaim{openClaim: c, evidence: e, conditional: conditional, closedAt: row.closedAt})
+		s.claims = append(s.claims, reviewClaim{openClaim: c, evidence: e, conditional: conditional, closedAt: row.closedAt, ruleSource: f.Extractor == ExtractorRules})
 	}
 	return rows.Err()
 }
@@ -349,6 +356,10 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 			s.add("duplicate", "These notes match after normalizing case, spacing and redaction markers. Check the original context before merging.", note, next)
 		}
 		notes[key] = note
+		choice, priorTool, leadingRole := extract.RoleChoice(content, conditional)
+		var derived []extract.Claim
+		requested := false
+		var linkedChoice bool
 		if claimed {
 			// The matched sentence can omit an exception in the next one.
 			// Only use context from this local note. Imported transcript
@@ -356,6 +367,10 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 			for _, i := range linked[id] {
 				c := &s.claims[i]
 				c.localAt = learned
+				if choice.Subject != "" && c.ruleSource && c.subject == extract.ProjectSubject &&
+					c.predicate == extract.Uses && c.object == choice.Object && c.evidence.Quote == cleanReviewText(choice.Quote) {
+					linkedChoice = true
+				}
 				c.evidence.Caution = c.evidence.Caution || note.Caution
 				if conditional {
 					c.conditional = true
@@ -366,18 +381,29 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 					}
 				}
 			}
-			continue
-		}
-		derived := extract.Rules(extract.Input{Text: content})
-		var requestedFrom string
-		if len(derived) == 0 {
-			choice, prior := extract.ReviewChoice(content, conditional)
-			if choice.Subject == "" || (checkedHash.Valid && checkedHash.String != extractionHash(content)) {
+			if !linkedChoice {
 				continue
 			}
-			derived, requestedFrom = []extract.Claim{choice}, prior
-		} else if checkedHash.Valid {
-			continue // the prior pass deliberately did not store these rules
+		} else {
+			derived = extract.Rules(extract.Input{Text: content})
+			if checkedHash.Valid && (checkedHash.String != extractionHash(content) || len(derived) > 0) {
+				continue // stale evidence or an extraction that deliberately stored no claims
+			}
+		}
+		if choice.Subject != "" {
+			// Compare the specific role without writing a new fact or
+			// treating that role alone as an environmental exception.
+			if leadingRole {
+				clean := cleanReviewText(content)
+				conditional = conditionalEvidence.MatchString(clean) || len(scopedClause.FindAllStringIndex(clean, 2)) > 1
+			}
+			derived = []extract.Claim{choice}
+		} else if len(derived) == 0 {
+			candidate, from := extract.ReviewChoice(content, conditional)
+			if candidate.Subject == "" {
+				continue
+			}
+			derived, priorTool, requested = []extract.Claim{candidate}, from, from != ""
 		}
 		candidates, _ := normalizeClaims(s.opts.Scope, content, derived)
 		for _, candidate := range candidates {
@@ -387,7 +413,7 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 			}
 			e := note
 			e.Origin = "suggested"
-			e.Requested = requestedFrom != ""
+			e.Requested = requested
 			e.Subject, e.Predicate, e.Object = cleanReviewText(candidate.Subject), candidate.Predicate, cleanReviewText(candidate.Object)
 			// Long notes show the matched sentence rather than an unrelated
 			// prefix. The flag keeps omitted qualifications visible to users.
@@ -396,7 +422,7 @@ func (s *previewScan) loadNotes(ctx context.Context, tx *sql.Tx, installed bool,
 			}
 			c := openClaim{id: id, scope: s.opts.Scope, subject: candidate.Subject, predicate: candidate.Predicate, object: candidate.Object,
 				validFrom: learned, recorded: learned, exclusive: extract.Exclusive(candidate.Subject, candidate.Predicate)}
-			s.claims = append(s.claims, reviewClaim{openClaim: c, evidence: e, conditional: conditional, requestedFrom: requestedFrom})
+			s.claims = append(s.claims, reviewClaim{openClaim: c, evidence: e, conditional: conditional, priorTool: priorTool})
 		}
 	}
 	return rows.Err()
@@ -424,7 +450,7 @@ func (s *previewScan) describe(a, b reviewClaim) {
 		kind, reason = "uncertain", "Both decisions start at the same time. Their order is unknown."
 	case a.recorded > b.recorded && !(a.extracted && a.localAt > 0 && a.localAt < b.recorded && b.evidence.Origin == "suggested"):
 		kind, reason = "uncertain", "The earlier decision was recorded later. Check the effective dates before deciding."
-	case b.requestedFrom != "":
+	case b.evidence.Requested:
 		kind, reason = "change", "The later note requests a replacement. Check whether the team made this change."
 	case a.recorded > b.recorded:
 		kind, reason = "change", "Brain extracted the older note after the newer note was written. Check whether the suggested change took effect."
@@ -478,8 +504,8 @@ func (s *previewScan) compare(ctx context.Context) error {
 				return nil
 			}
 			a := history[i]
-			if b.requestedFrom != "" && (a.predicate != extract.Uses || a.object != b.requestedFrom) {
-				break // a request must name the most recent choice in this role
+			if b.priorTool != "" && (a.predicate != extract.Uses || a.object != b.priorTool) {
+				break // the note names a different previous choice
 			}
 			if a.predicate == b.predicate && a.object == b.object {
 				break
@@ -493,7 +519,7 @@ func (s *previewScan) compare(ctx context.Context) error {
 			}
 			break
 		}
-		if b.requestedFrom == "" {
+		if !b.evidence.Requested {
 			prior[key] = append(history, b)
 		}
 	}

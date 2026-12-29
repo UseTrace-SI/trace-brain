@@ -9,6 +9,15 @@ distributed with the bundle before this file existed are not listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The offline extractor now uses `rules-v2`. A “Use X instead of Y”
+  request no longer records X as the active tool. Normal extraction
+  rechecks older rule-derived facts and can retract a mistaken automatic
+  claim. The original note and manual assertions remain untouched.
+- Local review recognizes role-first decisions and proposed switches.
+  The named previous tool must agree with the most recent choice.
+
 ### Added
 
 - Decision review recognizes role and provider changes, migrations and
