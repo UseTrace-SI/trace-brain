@@ -10,6 +10,7 @@ Both run through one local review queue. Nothing is changed until you apply a
 proposal, and every applied proposal keeps an undo record.
 
 - [Commands](#commands)
+- [Preview decisions](#preview-decisions)
 - [The review queue](#the-review-queue)
 - [Deterministic scan rules](#deterministic-scan-rules)
 - [Synthesis with a local model](#synthesis-with-a-local-model)
@@ -22,6 +23,7 @@ proposal, and every applied proposal keeps an undo record.
 ## Commands
 
 ```sh
+trace-brain consolidate preview               # read-only comparison of local decisions
 trace-brain consolidate scan                  # queue merge and supersede proposals
 trace-brain consolidate synthesize --query "tests" --model MODEL
 trace-brain consolidate distill               # queue session lessons
@@ -34,6 +36,7 @@ trace-brain consolidate undo con-...
 
 | Command | Meaning |
 | --- | --- |
+| `consolidate preview [--scope S] [--since TIME] [--trace-db PATH] [--limit N] [--offset N] [--json]` | Compare local evidence in one exact scope without writing or queuing |
 | `consolidate scan [--json]` | Run the deterministic merge and supersede rules and queue new proposals |
 | `consolidate synthesize --query WORDS --model MODEL [--endpoint ORIGIN] [--scope S] [--limit N] [--json]` | Ask an explicitly selected local Ollama model for one higher-order note over the matching memories |
 | `consolidate distill [--session ID] [--limit N] [--json]` | Run the deterministic session rules and queue lessons |
@@ -47,6 +50,62 @@ trace-brain consolidate undo con-...
 migrate it when it is old. `review` and `show` only read. On a database from
 before schema 9, `review` lists nothing and `show` reports that the queue is
 unavailable.
+
+## Preview decisions
+
+Use the preview to check what changed before acting on a memory. It reads
+an existing index in one transaction, without a model or a network call.
+It never changes the index, the review queue or the behavior of search.
+
+```sh
+trace-brain consolidate preview
+trace-brain consolidate preview --since 2026-12-01T00:00:00Z --json
+trace-brain consolidate preview --scope src/delivery.ts --limit 10 --offset 10
+```
+
+The default scope is `project`. Other scopes stay separate. An inclusive
+RFC3339 cutoff selects pairs where either decision was recorded or a
+plain note was edited at or after the cutoff. Older evidence still appears
+beside it. With no new entries, a repeated check skips old evidence
+bodies. Otherwise it reads bounded history and compares only affected
+subjects and predicate families. The text output ends with the next
+cutoff. JSON gives `as_of` and `since` in Unix milliseconds. The cutoff
+overlaps its final millisecond to avoid missing simultaneous records.
+Read all pages before moving it forward. Rerun without a cutoff after a
+backdated import, a removal or a change to historical validity.
+
+| Result | How to read it |
+| --- | --- |
+| `change` | The offline rules found two different answers for one role or opposite claims about the same value. Check the text. |
+| `changed` | A later assertion already ends an older extracted claim at read time. |
+| `conflict` | Two stored claims remain open and disagree. |
+| `exception` | Qualifying language, such as “only for local tests”, may allow both decisions to stand. |
+| `uncertain` | The dates disagree, the order is ambiguous or a source may contain instructions. |
+| `duplicate` | Two saved notes match after normalizing case, whitespace and redaction markers. |
+
+For example, “We use PostgreSQL for storage” and “We use SQLite for
+storage. Only for local tests.” flag a possible exception. Neither is
+removed. Separate roles and compatible dependencies stay independent.
+The deterministic English rules can miss paraphrases and subtle conditions.
+The result reports the nearest competing decision for each transition.
+These comparisons are observations. They have no apply command. Use
+`consolidate scan` separately to create eligible proposals for review.
+
+Local manual and MCP notes without stored claims or extraction state can
+be compared directly. For existing manual assertions the source must still
+match its evidence hash. An extracted claim needs its quote in the current
+source. Only the matched sentence can be returned from an import linked
+to the selected Trace database. The default is the current project's
+`.trace/trace.db` when present. The preview never fetches transcripts.
+Excerpts are redacted before shortening. Treat them as unverified quotes.
+Check memory IDs with `get` and captured manual claims with `facts evidence`.
+
+Results use 20 pairs per page by default, with a maximum of 100. The
+reader considers up to 10,000 notes and 10,000 facts, with 8 MiB of
+evidence per input set and 100,000 candidate comparisons. `more` means
+another page is available. `truncated` means the scan itself was incomplete.
+Do not advance the cutoff on a truncated scan. `stale_omitted` reports
+unusable fact evidence. The preview does not certify either source as true.
 
 ## The review queue
 

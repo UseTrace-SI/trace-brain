@@ -44,6 +44,8 @@ relevant.
 - Local document ingest: Markdown, plain text, reStructuredText, DOCX, PDF, XLSX, PPTX.
 - Temporal facts: manual assertions with captured evidence, automatic offline rule
   extraction, validity time and recorded time, supersession and retraction.
+- A [local decision review](docs/consolidation.md#preview-decisions) compares
+  recent notes with earlier evidence and flags possible exceptions.
 - A reversible consolidation queue: deterministic duplicate merges and claim
   supersessions, opt-in local-model synthesis, and session distillation, each
   reviewed before it is applied and undoable afterwards.
@@ -303,7 +305,7 @@ otherwise. Files written with `-o` get owner-only permissions.
 | Search | `recall`, `query`, `brief`, `context`, `embed`, `semantic` |
 | Documents | `documents sync`, `documents ingest`, `documents list`, `documents forget-source` (`docs` is an alias) |
 | Facts | `facts`, `facts assert`, `facts query`, `facts graph`, `facts evidence`, `facts retract`, `facts forget`, `facts extract`, `facts review`, `facts check-stale` |
-| Consolidation | `consolidate scan`, `consolidate synthesize`, `consolidate distill`, `consolidate review`, `consolidate show`, `consolidate apply`, `consolidate reject`, `consolidate undo` |
+| Consolidation | `consolidate preview`, `consolidate scan`, `consolidate synthesize`, `consolidate distill`, `consolidate review`, `consolidate show`, `consolidate apply`, `consolidate reject`, `consolidate undo` |
 | Workspaces | `workspace query`, `workspace create`, `workspace add`, `workspace refresh`, `workspace inspect` |
 | Output | `export`, `viz` |
 | Integration | `mcp`, `webhook add`, `webhook list`, `webhook remove`, `webhook migrate`, `completion` |
