@@ -10,6 +10,7 @@ Both run through one local review queue. Nothing is changed until you apply a
 proposal, and every applied proposal keeps an undo record.
 
 - [Commands](#commands)
+- [Preview decisions](#preview-decisions)
 - [The review queue](#the-review-queue)
 - [Deterministic scan rules](#deterministic-scan-rules)
 - [Synthesis with a local model](#synthesis-with-a-local-model)
@@ -22,6 +23,7 @@ proposal, and every applied proposal keeps an undo record.
 ## Commands
 
 ```sh
+trace-brain consolidate preview               # read-only comparison of local decisions
 trace-brain consolidate scan                  # queue merge and supersede proposals
 trace-brain consolidate synthesize --query "tests" --model MODEL
 trace-brain consolidate distill               # queue session lessons
@@ -34,6 +36,7 @@ trace-brain consolidate undo con-...
 
 | Command | Meaning |
 | --- | --- |
+| `consolidate preview [--scope S] [--since TIME] [--trace-db PATH] [--limit N] [--offset N] [--json]` | Compare local evidence in one exact scope without writing or queuing |
 | `consolidate scan [--json]` | Run the deterministic merge and supersede rules and queue new proposals |
 | `consolidate synthesize --query WORDS --model MODEL [--endpoint ORIGIN] [--scope S] [--limit N] [--json]` | Ask an explicitly selected local Ollama model for one higher-order note over the matching memories |
 | `consolidate distill [--session ID] [--limit N] [--json]` | Run the deterministic session rules and queue lessons |
@@ -47,6 +50,102 @@ trace-brain consolidate undo con-...
 migrate it when it is old. `review` and `show` only read. On a database from
 before schema 9, `review` lists nothing and `show` reports that the queue is
 unavailable.
+
+## Preview decisions
+
+Use the preview to check what changed before acting on a memory. It reads
+an existing index in one transaction, without a model or a network call.
+It never changes the index, the review queue or the behavior of search.
+
+```sh
+trace-brain consolidate preview
+trace-brain consolidate preview --since 2026-12-01T00:00:00Z --json
+trace-brain consolidate preview --scope src/delivery.ts --limit 10 --offset 10
+```
+
+The default scope is `project`. Other scopes stay separate. An inclusive
+RFC3339 cutoff selects pairs where either decision was recorded or a
+plain note was edited at or after the cutoff. Older evidence still appears
+beside it. With no new entries, a repeated check skips old evidence
+bodies. Otherwise it reads bounded history and compares only affected
+subjects and predicate families. The text output ends with the next
+cutoff. JSON gives `as_of` and `since` in Unix milliseconds. The cutoff
+overlaps its final millisecond to avoid missing simultaneous records.
+Read all pages before moving it forward. Rerun without a cutoff after a
+backdated import, a removal or a change to historical validity.
+
+| Result | How to read it |
+| --- | --- |
+| `change` | The offline rules found different answers for one role, opposite claims about a value or a request to replace a particular tool. Read the reason before drawing a conclusion. |
+| `changed` | A later assertion already ends an older extracted claim at read time. |
+| `conflict` | Two stored claims remain open and disagree. |
+| `exception` | Qualifying language, such as “only for local tests”, may allow both decisions to stand. |
+| `uncertain` | The dates disagree, the order is ambiguous or a source may contain instructions. |
+| `duplicate` | Two saved notes match after normalizing case, whitespace and redaction markers. |
+
+For example, “We use PostgreSQL for storage” and “We use SQLite for
+storage. Only for local tests.” flag a possible exception. Neither is
+removed. Separate roles and compatible dependencies stay independent.
+The review also flags limits such as “during migration, we use…” and
+“restricted to mobile builds” in a local note. The deterministic English
+rules can miss paraphrases and subtle conditions. An empty result does not
+establish that the notes agree.
+
+For example, the review compares “We use cron for scheduling” with
+“Scheduling has moved to Temporal”. It can match “Our deployment provider
+is now Render” to an earlier deployment decision. It also recognizes
+“Replace Black with Ruff for code formatting” if the preceding choice
+for that role was Black. The CLI labels the later source `Request` and
+JSON sets `later.requested` to `true`. The target is a proposal, even
+if the pair also has a qualification or uncertain timing.
+If another decision follows, the review keeps Black
+as the earlier choice until a note actually records the switch.
+
+You can also write “Switch from Black to Ruff for code formatting” or
+“Please use Ruff instead of Black for code formatting”. Both forms need
+the same preceding choice. If the last decision named a different tool,
+the review leaves out the request. “For code formatting, we now use
+Ruff” and “Code formatting moved from Black to Ruff” describe a decision.
+A separate condition such as “Only for CI” still marks an exception.
+
+An older automatically extracted `Use … instead of …` claim is ignored
+in this preview. See [automatic extraction](facts.md#automatic-extraction)
+for when the current rules reconcile earlier claims.
+
+These extra phrasings are suggestions in the preview. They add no stored
+facts and cannot end an earlier fact. When a local note was processed
+after a later note was written, the comparison explains the difference
+between the recorded and effective dates. Equal start times stay uncertain.
+The result reports the nearest competing decision for each transition.
+These comparisons are observations. They have no apply command. Use
+`consolidate scan` separately to create eligible proposals for review.
+
+Local manual and MCP notes without stored claims or extraction state can
+be compared directly. The extra phrasings can also be considered when
+the current offline rules recorded zero claims for the same unchanged
+text and no other extractor has processed it. Existing claims, including
+withdrawn ones, prevent that fallback. For manual assertions the source must still
+match its evidence hash. An extracted claim needs its quote in the current
+source. Only the matched sentence can be returned from an import linked
+to the selected Trace database. The default is the current project's
+`.trace/trace.db` when present. The preview never fetches transcripts.
+Excerpts are redacted before shortening. Treat them as unverified quotes.
+Check memory IDs with `get` and captured manual claims with `facts evidence`.
+
+A turn imported by `refresh` belongs to the `turns` collection. A decision
+extracted from it can appear in the `project` preview when the import
+maps the same turn ID to the selected Trace database. The source needs
+a session and a turn ID. This rule never moves a manual or file-specific
+note into the project. Use `trace-brain get --metadata-only -- ID` to check
+a local source's identifiers without reading the full memory. A matching
+turn alone cannot establish that a proposal was implemented or merged.
+
+Results use 20 pairs per page by default, with a maximum of 100. The
+reader considers up to 10,000 notes and 10,000 facts, with 8 MiB of
+evidence per input set and 100,000 candidate comparisons. `more` means
+another page is available. `truncated` means the scan itself was incomplete.
+Do not advance the cutoff on a truncated scan. `stale_omitted` reports
+unusable fact evidence. The preview does not certify either source as true.
 
 ## The review queue
 
@@ -126,7 +225,7 @@ trace-brain consolidate distill   # or --session SES-... for one session
 
 The deterministic rules read imported turn memories of each session in source
 order, up to 500 turns per session and 100 sessions per run. Each turn is parsed
-with the same offline extractor as `setup` (`rules-v1`), keeping decisions,
+with the same offline extractor as `setup` (`rules-v2`), keeping decisions,
 constraints, preferences and dependency claims. Code-reference claims are left
 to the facts extractor.
 

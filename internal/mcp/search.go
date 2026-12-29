@@ -107,7 +107,7 @@ func (s *Server) search(ctx context.Context, _ *mcp.CallToolRequest, in searchIn
 		warnings := redact.DetectInjection(m.Content)
 		content, truncated := m.Content, m.ContentTruncated
 		if in.Compact {
-			content, truncated = compactPreview(content, truncated, 120)
+			content, truncated = compactPreview(content, terms, truncated, 120)
 		}
 		out.Memories = append(out.Memories, searchMemory{ID: m.ID, Scope: m.Scope, Content: content, ContentTruncated: truncated, Source: m.Source, SessionID: m.SessionID, TurnID: m.TurnID, CreatedAt: m.CreatedAt, SourceAt: m.SourceAt, Score: m.Score, PoisonWarnings: warnings})
 	}
@@ -116,11 +116,14 @@ func (s *Server) search(ctx context.Context, _ *mcp.CallToolRequest, in searchIn
 
 // compactPreview collapses whitespace and bounds a memory snippet to maxRunes
 // for progressive-disclosure index responses.
-func compactPreview(s string, alreadyTruncated bool, maxRunes int) (string, bool) {
+func compactPreview(s string, terms []string, alreadyTruncated bool, maxRunes int) (string, bool) {
 	collapsed := strings.Join(strings.Fields(s), " ")
-	runes := []rune(collapsed)
-	if len(runes) <= maxRunes {
+	window, shortened := store.EvidenceSnippet(collapsed, terms, maxRunes)
+	if !shortened {
 		return collapsed, alreadyTruncated
 	}
-	return string(runes[:maxRunes]) + "...", true
+	if strings.HasPrefix(window, "… ") && strings.HasSuffix(collapsed, strings.TrimPrefix(window, "… ")) {
+		return window, true
+	}
+	return window + "...", true
 }

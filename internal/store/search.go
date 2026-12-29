@@ -29,8 +29,7 @@ const (
 	// searchOverfetch widens the BM25 candidate window so recency, the manual
 	// boost and near-duplicate removal can reorder it without starving limit.
 	searchOverfetch = 5
-	// dedupTailChars is the trailing content compared, besides the snippet,
-	// when collapsing near-duplicates of long memories.
+	// Compare the tail as well if a legacy row exceeded the full read cap.
 	dedupTailChars = 256
 )
 
@@ -176,13 +175,6 @@ func quoteTerms(terms []string) []string {
 	return quoted
 }
 
-func anyTermQuery(terms []string) string {
-	if len(terms) == 0 {
-		return `""`
-	}
-	return strings.Join(quoteTerms(terms), " OR ")
-}
-
 // Search is the single keyword retrieval path for CLI, MCP and context reads.
 // Memories containing every query word rank above partial matches; within a tier
 // it blends BM25 relevance (normalized over an overfetched candidate window)
@@ -236,6 +228,7 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 		params = append(params, opts.SourceDB)
 	}
 	fetch := opts.Limit * searchOverfetch
+	phrase := orderedPhrase(opts.Query)
 	var found []searchCandidate
 	if len(terms) == 0 {
 		found, err = searchCandidates(ctx, db, times, "", filter, params, nil, fetch, false)
@@ -243,14 +236,15 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 		// Memories containing every word form the first tier. Only when that
 		// tier cannot fill the window are any-word matches added, excluding
 		// the rows already selected, so the cost stays near one OR query.
-		found, err = searchCandidates(ctx, db, times, strings.Join(quoteTerms(terms), " "), filter, params, nil, fetch, true)
+		all, anyWords := keywordQueries(terms, phrase)
+		found, err = searchCandidates(ctx, db, times, all, filter, params, nil, fetch, true)
 		if err == nil && len(terms) > 1 && len(found) < fetch {
 			exclude := make([]any, len(found))
 			for i, c := range found {
 				exclude[i] = c.rowid
 			}
 			var partial []searchCandidate
-			partial, err = searchCandidates(ctx, db, times, anyTermQuery(terms), filter, params, exclude, fetch-len(found), false)
+			partial, err = searchCandidates(ctx, db, times, anyWords, filter, params, exclude, fetch-len(found), false)
 			found = append(found, partial...)
 		}
 	}
@@ -317,22 +311,23 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 		// is never split into an unrecognised fragment.
 		c.Scope = r.Text(c.Scope)
 		full := r.Text(c.Content)
-		snippet, snippetTruncated := truncateRedactedSnippet(full, opts.SnippetChars)
-		c.Content = snippet
-		c.ContentTruncated = snippetTruncated || c.rawTruncated
+		// Distinct decisions can share both an introduction and a footer.
+		// Compare all bounded, redacted evidence independently of the preview.
 		tail := ""
-		if c.ContentTruncated {
-			if c.rawTruncated {
-				tail = r.Text(c.tail)
-			} else {
-				tail = trailingRunes(full, dedupTailChars)
-			}
+		if c.rawTruncated {
+			tail = r.Text(c.tail)
 		}
-		key := dedupKey(c.Scope, c.Content, tail, c.ContentTruncated)
+		key := dedupKey(c.Scope, full, tail, c.rawTruncated)
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
+		if c.rawTruncated {
+			c.Content, _ = truncateRedactedSnippet(full, opts.SnippetChars)
+			c.ContentTruncated = true
+		} else {
+			c.Content, c.ContentTruncated = evidenceSnippet(full, terms, phrase, opts.SnippetChars)
+		}
 		results = append(results, c.SearchResult)
 		if len(results) == opts.Limit {
 			break
@@ -365,14 +360,6 @@ func truncateRedactedSnippet(text string, maxRunes int) (string, bool) {
 		cut = start
 	}
 	return text[:cut], true
-}
-
-func trailingRunes(text string, n int) string {
-	runes := []rune(text)
-	if len(runes) <= n {
-		return text
-	}
-	return string(runes[len(runes)-n:])
 }
 
 type searchCandidate struct {
@@ -516,11 +503,11 @@ func searchCandidates(ctx context.Context, db searchReader, times timeColumns, m
 }
 
 // dedupKey identifies near-duplicate memories: the same scope and the same
-// text ignoring letter case, runs of whitespace and redaction-marker digests, in the snippet and (for
-// longer memories) the trailing text. Punctuation and symbols are kept, so
+// bounded text ignoring letter case, whitespace and marker digests.
+// Compare the trailing text for oversized rows. Keep punctuation, so
 // "x > y" and "x < y", "-1" and "1" or "C++" and "C" stay distinct.
-func dedupKey(scope, snippet, tail string, truncated bool) [32]byte {
-	text := scope + "\x00" + normalizeForDedup(snippet)
+func dedupKey(scope, content, tail string, truncated bool) [32]byte {
+	text := scope + "\x00" + normalizeForDedup(content)
 	if truncated {
 		text += "\x00" + normalizeForDedup(tail)
 	}

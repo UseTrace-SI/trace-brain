@@ -15,7 +15,7 @@ import (
 
 func consolidateCmd() *cobra.Command {
 	parent := &cobra.Command{Use: "consolidate", Short: "Review and apply reversible memory consolidation and session distillation"}
-	parent.AddCommand(consolidateScanCmd(), consolidateSynthesizeCmd(), consolidateDistillCmd(), consolidateReviewCmd(),
+	parent.AddCommand(consolidatePreviewCmd(), consolidateScanCmd(), consolidateSynthesizeCmd(), consolidateDistillCmd(), consolidateReviewCmd(),
 		consolidateShowCmd(), consolidateApplyCmd(), consolidateRejectCmd(), consolidateUndoCmd())
 	return parent
 }

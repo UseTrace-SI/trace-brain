@@ -9,7 +9,34 @@ distributed with the bundle before this file existed are not listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The offline extractor now uses `rules-v2`. A “Use X instead of Y”
+  request no longer records X as the active tool. Normal extraction
+  rechecks older rule-derived facts and can retract a mistaken automatic
+  claim. The original note and manual assertions remain untouched.
+- Local review recognizes role-first decisions and proposed switches.
+  The named previous tool must agree with the most recent choice.
+
 ### Added
+
+- Decision review recognizes role and provider changes, migrations and
+  explicit replacement requests. A request needs a matching earlier
+  choice and cannot become evidence that a switch was completed. These
+  comparisons leave stored facts and the proposal queue untouched.
+- Long keyword excerpts can preserve the original warning paragraphs
+  and show a separate later match inside the same character budget.
+  If no safe paragraph break fits, the original prefix is retained.
+
+- Keyword search gives short ordered phrases additional weight before
+  selecting candidates. Long notes and compact MCP results can show the
+  passage corresponding to a camel-case or snake-case query across
+  punctuation and whitespace. Prefix warnings stay visible.
+
+- Keyword retrieval rewards nearby words and recognizes alternate spellings
+  of code identifiers. Long results and compact MCP previews show the
+  matching passage when possible. Duplicate detection compares the middle
+  of a redacted memory, preserving distinct decisions in similar notes.
 
 - Keyword `context`, `brain_search` and workspace results include `source_at`
   when Trace recorded a start time. `created_at` still records when Brain

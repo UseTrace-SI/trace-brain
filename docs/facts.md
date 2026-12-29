@@ -132,8 +132,17 @@ Capture budget:
 
 ## Automatic extraction
 
+The second rules version leaves requests such as “Use SAML instead of
+OIDC for login” out of current facts. The previous rules could record
+SAML as the active choice. After an upgrade, existing notes become
+eligible for another extraction pass. Running `facts extract`, or the
+normal pass in `setup` or `refresh`, reconciles only rule-derived facts.
+It can retract an obsolete automatic claim. Its historical row, the
+original note and manually asserted facts remain. Running
+`consolidate preview` alone leaves the database unchanged.
+
 After `setup` and `refresh` commit their import, a deterministic, offline,
-rule-based extractor (`rules-v1`) reads:
+rule-based extractor (`rules-v2`) reads:
 
 - Trace turn memories: the prompt, plus reasoning paragraphs that start with
   `Assistant response:` or `Agent output:`. Unlabelled reasoning and `Thinking:`

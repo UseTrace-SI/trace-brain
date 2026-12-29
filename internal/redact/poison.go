@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // injectionPatterns flags common indirect prompt-injection payloads that can
@@ -45,6 +46,24 @@ func DetectInjection(text string) []string {
 		}
 	}
 	return warnings
+}
+
+// LastWarningEnd returns the byte immediately after the last warning in a
+// bounded excerpt, or zero. Check repeated matches too, since the warning
+// codes returned by DetectInjection intentionally omit repetitions.
+func LastWarningEnd(text string) int {
+	end := 0
+	for i, r := range text {
+		if isHiddenControl(r) {
+			end = i + utf8.RuneLen(r)
+		}
+	}
+	for _, pattern := range injectionPatterns {
+		if spans := pattern.rx.FindAllStringIndex(text, -1); len(spans) > 0 {
+			end = max(end, spans[len(spans)-1][1])
+		}
+	}
+	return end
 }
 
 // isHiddenControl matches bidirectional overrides and zero-width format chars

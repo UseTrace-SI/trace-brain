@@ -44,6 +44,9 @@ relevant.
 - Local document ingest: Markdown, plain text, reStructuredText, DOCX, PDF, XLSX, PPTX.
 - Temporal facts: manual assertions with captured evidence, automatic offline rule
   extraction, validity time and recorded time, supersession and retraction.
+- A [local decision review](docs/consolidation.md#preview-decisions) compares
+  recent notes with earlier evidence, flags possible exceptions and
+  distinguishes a request to replace a tool from a recorded change.
 - A reversible consolidation queue: deterministic duplicate merges and claim
   supersessions, opt-in local-model synthesis, and session distillation, each
   reviewed before it is applied and undoable afterwards.
@@ -221,7 +224,15 @@ the MCP search tools) uses the same search path:
    half-life (15%) and a boost for manual and MCP notes (10%). For imported turns
    and session headers, recency uses the recorded start when available. Importing
    an old repository today keeps its history in chronological context.
-4. Near-duplicates collapse to the best-ranked copy.
+4. Near-duplicates collapse to the best-ranked copy. The comparison includes
+   the middle of the note, so distinct decisions with the same introduction
+   and footer can both appear.
+
+Terms close together contribute more to keyword relevance. A search for
+`parseHTTPHeader` also finds `parse_http_header` and “parse HTTP header”.
+Queries of three to six words also reward the complete phrase in order.
+Long notes can show the redacted passage around a matching identifier
+even when its components are separated by spaces or punctuation.
 
 Results are capped at 50 memories with 2,048-character snippets. The recency weight
 and half-life can be changed per command. For meaning-based retrieval you can index
@@ -295,7 +306,7 @@ otherwise. Files written with `-o` get owner-only permissions.
 | Search | `recall`, `query`, `brief`, `context`, `embed`, `semantic` |
 | Documents | `documents sync`, `documents ingest`, `documents list`, `documents forget-source` (`docs` is an alias) |
 | Facts | `facts`, `facts assert`, `facts query`, `facts graph`, `facts evidence`, `facts retract`, `facts forget`, `facts extract`, `facts review`, `facts check-stale` |
-| Consolidation | `consolidate scan`, `consolidate synthesize`, `consolidate distill`, `consolidate review`, `consolidate show`, `consolidate apply`, `consolidate reject`, `consolidate undo` |
+| Consolidation | `consolidate preview`, `consolidate scan`, `consolidate synthesize`, `consolidate distill`, `consolidate review`, `consolidate show`, `consolidate apply`, `consolidate reject`, `consolidate undo` |
 | Workspaces | `workspace query`, `workspace create`, `workspace add`, `workspace refresh`, `workspace inspect` |
 | Output | `export`, `viz` |
 | Integration | `mcp`, `webhook add`, `webhook list`, `webhook remove`, `webhook migrate`, `completion` |
