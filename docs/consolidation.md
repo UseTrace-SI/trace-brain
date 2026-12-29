@@ -132,6 +132,14 @@ to the selected Trace database. The default is the current project's
 Excerpts are redacted before shortening. Treat them as unverified quotes.
 Check memory IDs with `get` and captured manual claims with `facts evidence`.
 
+A turn imported by `refresh` belongs to the `turns` collection. A decision
+extracted from it can appear in the `project` preview when the import
+maps the same turn ID to the selected Trace database. The source needs
+a session and a turn ID. This rule never moves a manual or file-specific
+note into the project. Use `trace-brain get --metadata-only -- ID` to check
+a local source's identifiers without reading the full memory. A matching
+turn alone cannot establish that a proposal was implemented or merged.
+
 Results use 20 pairs per page by default, with a maximum of 100. The
 reader considers up to 10,000 notes and 10,000 facts, with 8 MiB of
 evidence per input set and 100,000 candidate comparisons. `more` means

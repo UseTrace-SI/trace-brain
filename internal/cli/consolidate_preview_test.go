@@ -82,3 +82,64 @@ func TestConsolidatePreviewInvalidAndMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewMatchesImportedTurnsFromRefresh(t *testing.T) {
+	src, source, _ := batchSource(t, 2)
+	path := filepath.Join(filepath.Dir(source), "memory.db")
+	if _, err := src.Exec(`UPDATE turns SET prompt='Private unrelated prompt.',
+ reasoning=CASE seq WHEN 0 THEN 'Assistant response: We use Jest for tests.' ELSE 'Assistant response: We use Vitest for tests.' END`); err != nil {
+		t.Fatal(err)
+	}
+	runBrain(t, path, "refresh", "--trace-db", source)
+	other := filepath.Join(t.TempDir(), "other.db")
+	if err := os.WriteFile(other, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview := func(trace, scope string) store.ConsolidationPreview {
+		t.Helper()
+		raw := runBrain(t, path, "consolidate", "preview", "--json", "--scope", scope, "--trace-db", trace)
+		var view store.ConsolidationPreview
+		if err := json.Unmarshal(raw, &view); err != nil || !view.ReadOnly || !view.LocalOnly || view.SourceVerified {
+			t.Fatalf("invalid review: %s", raw)
+		}
+		for _, hidden := range []string{source, "Private unrelated", "session_id", "turn_id", "t000", "t001"} {
+			if strings.Contains(string(raw), hidden) {
+				t.Fatalf("leaked %q: %s", hidden, raw)
+			}
+		}
+		return view
+	}
+	view := preview(source, "project")
+	if view.Total != 1 || view.Items[0].Earlier.Object != "jest" || view.Items[0].Later.Object != "vitest" ||
+		view.Items[0].Later.Quote != "We use Vitest for tests." {
+		t.Fatalf("expected one recorded change, got %+v", view)
+	}
+	if preview(other, "project").Total != 0 || preview(source, "turns").Total != 0 || preview(source, "test/example.ts").Total != 0 {
+		t.Fatal("comparison escaped its Trace source or project scope")
+	}
+	id := view.Items[0].Later.MemoryID
+	var full, refs store.Memory
+	if err := json.Unmarshal(runBrain(t, path, "get", "--", id), &full); err != nil {
+		t.Fatal(err)
+	}
+	raw := runBrain(t, path, "get", "--metadata-only", "--", id)
+	if err := json.Unmarshal(raw, &refs); err != nil || refs.Content != "" || bytes.Contains(raw, []byte("Private unrelated")) ||
+		refs.Source != "trace-import" || refs.SessionID != "s" || refs.TurnID != "t001" || refs.Scope != "turns" ||
+		!strings.Contains(full.Content, "Private unrelated") {
+		t.Fatalf("bad provenance: %s", raw)
+	}
+	full.Content = ""
+	if full != refs {
+		t.Fatal("metadata reader changed a source identifier")
+	}
+	if _, err := src.Exec("DELETE FROM turns WHERE id='t001'"); err != nil {
+		t.Fatal(err)
+	}
+	runBrain(t, path, "refresh", "--trace-db", source)
+	if preview(source, "project").Total != 0 {
+		t.Fatal("deleted turn still supports a recorded change")
+	}
+	if q := reviewProposals(t, path); len(q.Proposals) != 0 {
+		t.Fatal("preview queued changes")
+	}
+}

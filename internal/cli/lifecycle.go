@@ -22,7 +22,8 @@ func openReadOnlyMemory(databasePath string) (*sql.DB, error) {
 }
 
 func getCmd() *cobra.Command {
-	return &cobra.Command{Use: "get <id>", Short: "Read one memory with provenance as JSON", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var metadata bool
+	cmd := &cobra.Command{Use: "get <id>", Short: "Read one memory with provenance as JSON", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 		defer cancel()
 		db, err := readMemoryDB()
@@ -30,13 +31,20 @@ func getCmd() *cobra.Command {
 			return err
 		}
 		defer db.Close()
-		m, err := store.Get(ctx, db, args[0])
+		read := store.Get
+		if metadata {
+			read = store.GetMetadata
+		}
+		m, err := read(ctx, db, args[0])
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(m)
 	}}
+	cmd.Flags().BoolVar(&metadata, "metadata-only", false, "read memory identifiers and scope with empty content")
+	return cmd
 }
+
 func updateCmd() *cobra.Command {
 	var scope string
 	cmd := &cobra.Command{Use: "update <id> <content>", Short: "Revise a manual memory, preserving local version history", Args: cobra.MinimumNArgs(2), RunE: func(cmd *cobra.Command, args []string) error {

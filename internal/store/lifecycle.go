@@ -34,8 +34,18 @@ type Revision struct {
 }
 
 func Get(ctx context.Context, db *sql.DB, id string) (Memory, error) {
+	return readMemory(ctx, db, id, false)
+}
+
+// GetMetadata reads the identifiers for a local source comparison without
+// reading a turn's content. Its JSON shape matches Get with empty content.
+func GetMetadata(ctx context.Context, db *sql.DB, id string) (Memory, error) {
+	return readMemory(ctx, db, id, true)
+}
+
+func readMemory(ctx context.Context, db *sql.DB, id string, metadataOnly bool) (Memory, error) {
 	var m Memory
-	err := db.QueryRowContext(ctx, `SELECT id,scope,substr(content,1,65536),COALESCE(source,''),COALESCE(session_id,''),COALESCE(turn_id,''),created_at FROM memories WHERE id=?`, id).Scan(&m.ID, &m.Scope, &m.Content, &m.Source, &m.SessionID, &m.TurnID, &m.CreatedAt)
+	err := db.QueryRowContext(ctx, `SELECT id,scope,CASE WHEN ? THEN '' ELSE substr(content,1,65536) END,COALESCE(source,''),COALESCE(session_id,''),COALESCE(turn_id,''),created_at FROM memories WHERE id=?`, metadataOnly, id).Scan(&m.ID, &m.Scope, &m.Content, &m.Source, &m.SessionID, &m.TurnID, &m.CreatedAt)
 	m.Content = (redact.Redactor{}).Text(m.Content)
 	m.Scope = (redact.Redactor{}).Text(m.Scope)
 	return m, err

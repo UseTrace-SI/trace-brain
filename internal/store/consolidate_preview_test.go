@@ -363,3 +363,50 @@ func TestPreviewTransitionOrder(t *testing.T) {
 		t.Fatal("different dates collapsed")
 	}
 }
+
+func TestPreviewProjectClaimRequiresItsImportedTurn(t *testing.T) {
+	fixture := func(t *testing.T) (*sql.DB, PreviewOptions) {
+		t.Helper()
+		db := consolidationDB(t)
+		seedNote(t, db, "manual", "We use Jest for tests.", 10)
+		seedTurn(t, db, "new", "session", "turn", "Turn turn (session session, seq 2): We use Vitest for tests. Unrelated private text.", 20)
+		if _, err := db.Exec(`UPDATE memories SET scope='turns' WHERE id='new';
+INSERT INTO memory_imports VALUES('/here','trace-import','turns','turn','fixture','new')`); err != nil {
+			t.Fatal(err)
+		}
+		extractAll(t, db, 30)
+		opts := PreviewOptions{SourceDB: "/here", Since: 30}
+		return db, opts
+	}
+	db, opts := fixture(t)
+	preview := func() ConsolidationPreview { return previewAt(t, db, opts) }
+	if view := preview(); view.Total != 1 || view.Items[0].Later.Origin != OriginExtracted || view.Items[0].Later.Quote != "We use Vitest for tests." {
+		t.Fatalf("expected one project-scoped change: %+v", view)
+	}
+	if view := previewAt(t, db, PreviewOptions{}); view.Total != 0 {
+		t.Fatal("import used without a source")
+	}
+	for _, tc := range []struct{ name, query string }{
+		{"other database", "UPDATE memory_imports SET source_db='/other'"},
+		{"other kind", "UPDATE memory_imports SET entity_kind='sessions'"},
+		{"other entity", "UPDATE memory_imports SET entity_id='other'"},
+		{"other mapping source", "UPDATE memory_imports SET source='manual'"},
+		{"no mapping", "DELETE FROM memory_imports"},
+		{"other scope", "UPDATE memories SET scope='src/else.go' WHERE id='new'"},
+		{"no turn", "UPDATE memories SET turn_id='' WHERE id='new'"},
+		{"no session", "UPDATE memories SET session_id='' WHERE id='new'"},
+		{"moved to manual", "UPDATE memories SET source='manual' WHERE id='new'"},
+		{"explicit fact", "DELETE FROM fact_sources WHERE fact_id IN (SELECT id FROM facts WHERE evidence_id='new')"},
+		{"missing quote", "UPDATE memories SET content='A revised turn.' WHERE id='new'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, opts := fixture(t)
+			if _, err := db.Exec(tc.query); err != nil {
+				t.Fatal(err)
+			}
+			if view := previewAt(t, db, opts); view.Total != 0 {
+				t.Fatalf("unexpected evidence: %+v", view)
+			}
+		})
+	}
+}

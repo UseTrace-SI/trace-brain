@@ -228,7 +228,7 @@ func (s *previewScan) loadFacts(ctx context.Context, tx *sql.Tx, schema claimSch
 	// Join on the evidence's scope as well. A moved note is no longer proof
 	// in its previous scope. Only exact, source-scoped extraction quotes from
 	// imports are eligible. Manual assertions on a transcript do not expose it.
-	allowed := "m.source IN ('manual','mcp')"
+	allowed := "(m.scope=f.scope AND m.source IN ('manual','mcp'))"
 	args := []any{sql.Named("scope", s.opts.Scope), sql.Named("known", s.opts.Now)}
 	if s.opts.SourceDB != "" && schema.sources {
 		var imports bool
@@ -236,11 +236,18 @@ func (s *previewScan) loadFacts(ctx context.Context, tx *sql.Tx, schema claimSch
 			return err
 		}
 		if imports {
-			allowed += " OR (s.fact_id IS NOT NULL AND EXISTS(SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=@source))"
+			// The importer stores a turn in the "turns" collection, while
+			// scanExtractionMemory assigns its facts to "project". Only bridge
+			// these scopes for a turn mapped to this exact history and ID.
+			allowed += ` OR (s.fact_id IS NOT NULL AND EXISTS(
+ SELECT 1 FROM memory_imports i WHERE i.memory_id=m.id AND i.source_db=@source
+ AND (m.scope=f.scope OR (f.scope='project' AND m.scope='turns' AND m.source='trace-import'
+  AND m.session_id<>'' AND m.turn_id<>'' AND i.source='trace-import'
+  AND i.entity_kind='turns' AND i.entity_id=m.turn_id))))`
 			args = append(args, sql.Named("source", s.opts.SourceDB))
 		}
 	}
-	where := `f.scope=@scope AND m.scope=f.scope AND f.valid_from<=@known AND f.recorded_at<=@known
+	where := `f.scope=@scope AND f.valid_from<=@known AND f.recorded_at<=@known
  AND (f.valid_to IS NULL OR f.valid_to>@known) AND (f.retracted_at IS NULL OR f.retracted_at>@known) AND (` + allowed + ")"
 	rows, err := tx.QueryContext(ctx, claimSelect(schema, where)+" ORDER BY recorded_at DESC,id LIMIT 10001", args...)
 	if err != nil {
