@@ -292,3 +292,39 @@ func TestPreviewBoundsMatchingAndPrefersFreshSubjects(t *testing.T) {
 		t.Fatal("missing comparison limit")
 	}
 }
+
+func TestPreviewOneTransitionForExplicitSwitch(t *testing.T) {
+	db := consolidationDB(t)
+	seedNote(t, db, "before", "We use Jest for tests. We use Redis for caching.", 10)
+	seedNote(t, db, "after", "We switched from Jest to Vitest for tests. We no longer use Redis for caching.", 20)
+	for _, saved := range []bool{false, true} {
+		if saved {
+			extractAll(t, db, 50)
+		}
+		p := previewAt(t, db, PreviewOptions{})
+		got := map[string]string{}
+		for _, item := range p.Items {
+			got[item.Later.Subject] = item.Later.Predicate + " " + item.Later.Object
+		}
+		if p.Total != 2 || got["tests"] != "uses vitest" || got["caching"] != "stopped_using redis" {
+			t.Fatalf("saved=%v, got %+v, want one switch and a separate stop", saved, p)
+		}
+	}
+}
+
+func TestPreviewTransitionOrder(t *testing.T) {
+	first := ReviewEvidence{MemoryID: "a", Subject: "tests", Predicate: "uses", Object: "jest", ValidFrom: 10}
+	replacement := ReviewEvidence{MemoryID: "b", Subject: "tests", Predicate: "uses", Object: "vitest", ValidFrom: 20}
+	stop := ReviewEvidence{MemoryID: "b", Subject: "tests", Predicate: "stopped_using", Object: "jest", ValidFrom: 20}
+	removed := ReviewPair{Earlier: first, Later: stop}
+	changed := ReviewPair{Earlier: first, Later: replacement}
+	for _, input := range [][]ReviewPair{{removed, changed}, {changed, removed}} {
+		if got := distinctTransitions(input); !reflect.DeepEqual(got, []ReviewPair{changed}) {
+			t.Fatalf("%+v", got)
+		}
+	}
+	removed.Later.ValidFrom = 15
+	if got := distinctTransitions([]ReviewPair{removed, changed}); len(got) != 2 {
+		t.Fatal("different dates collapsed")
+	}
+}

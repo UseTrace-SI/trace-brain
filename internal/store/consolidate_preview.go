@@ -144,7 +144,7 @@ func PreviewConsolidation(ctx context.Context, db *sql.DB, opts PreviewOptions) 
 	}
 
 	// Stable newest-first pages even when an entire import shares a timestamp.
-	items := s.out.Items
+	items := distinctTransitions(s.out.Items)
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		at, bt := max(a.Earlier.RecordedAt, a.Later.RecordedAt), max(b.Earlier.RecordedAt, b.Later.RecordedAt)
@@ -162,6 +162,36 @@ func PreviewConsolidation(ctx context.Context, db *sql.DB, opts PreviewOptions) 
 	s.out.Items = items[start:end]
 	s.out.More = end < len(items)
 	return s.out, nil
+}
+
+// A single switch can produce both "uses Vitest" and "stopped using
+// Jest". Prefer the replacement when both explain the very same change.
+// Match by evidence, role, old value and effective dates so unrelated
+// decisions in either note survive. Extraction IDs can sort in any order.
+func distinctTransitions(items []ReviewPair) []ReviewPair {
+	type transition struct {
+		before, after, subject, predicate, value string
+		start, end                               int64
+	}
+	key := func(a, b ReviewEvidence) transition {
+		return transition{a.MemoryID, b.MemoryID, a.Subject, a.Predicate, a.Object, a.ValidFrom, b.ValidFrom}
+	}
+	replaced := make(map[transition]bool)
+	for i := range items {
+		a, b := items[i].Earlier, items[i].Later
+		if a.Predicate == b.Predicate && a.Object != b.Object {
+			replaced[key(a, b)] = true
+		}
+	}
+	out := items[:0]
+	for i := range items {
+		a, b := items[i].Earlier, items[i].Later
+		if a.Predicate != b.Predicate && a.Object == b.Object && replaced[key(a, b)] {
+			continue
+		}
+		out = append(out, items[i])
+	}
+	return out
 }
 
 // An exception marker lowers confidence. It never upgrades a claim to a
