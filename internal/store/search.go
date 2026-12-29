@@ -228,6 +228,7 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 		params = append(params, opts.SourceDB)
 	}
 	fetch := opts.Limit * searchOverfetch
+	phrase := orderedPhrase(opts.Query)
 	var found []searchCandidate
 	if len(terms) == 0 {
 		found, err = searchCandidates(ctx, db, times, "", filter, params, nil, fetch, false)
@@ -235,7 +236,7 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 		// Memories containing every word form the first tier. Only when that
 		// tier cannot fill the window are any-word matches added, excluding
 		// the rows already selected, so the cost stays near one OR query.
-		all, anyWords := keywordQueries(terms)
+		all, anyWords := keywordQueries(terms, phrase)
 		found, err = searchCandidates(ctx, db, times, all, filter, params, nil, fetch, true)
 		if err == nil && len(terms) > 1 && len(found) < fetch {
 			exclude := make([]any, len(found))
@@ -325,7 +326,7 @@ func Search(ctx context.Context, db searchReader, opts SearchOpts) ([]SearchResu
 			c.Content, _ = truncateRedactedSnippet(full, opts.SnippetChars)
 			c.ContentTruncated = true
 		} else {
-			c.Content, c.ContentTruncated = EvidenceSnippet(full, terms, opts.SnippetChars)
+			c.Content, c.ContentTruncated = evidenceSnippet(full, terms, phrase, opts.SnippetChars)
 		}
 		results = append(results, c.SearchResult)
 		if len(results) == opts.Limit {

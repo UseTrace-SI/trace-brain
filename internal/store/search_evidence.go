@@ -52,10 +52,26 @@ func identifierAlias(word string) string {
 	return strings.Join(append(parts, word[start:]), " ")
 }
 
+// A short query in its original order is extra evidence, including words
+// dropped as stopwords. Never truncate it: a partial phrase could promote
+// a result that lacks a required word into the all-terms tier.
+func orderedPhrase(query string) []string {
+	// Keep the existing NEAR ranking for pairs ("deploy release" and
+	// "deploy the release"). Identifiers have their own expansion rules.
+	if strings.Contains(query, "_") {
+		return nil
+	}
+	parts := strings.FieldsFunc(query, isWordSeparator)
+	if len(parts) < 3 || len(parts) > 6 {
+		return nil
+	}
+	return parts
+}
+
 // Proximity contributes to BM25 before LIMIT. A tight group of terms can
 // include an intervening word such as "the". The NEAR clause only matches
 // complete hits and never promotes partial hits into the first tier.
-func keywordQueries(terms []string) (all, anyWords string) {
+func keywordQueries(terms, phrase []string) (all, anyWords string) {
 	quoted := quoteTerms(terms)
 	for i, t := range terms {
 		if alias := identifierAlias(t); alias != "" {
@@ -66,24 +82,85 @@ func keywordQueries(terms []string) (all, anyWords string) {
 	if len(terms) > 1 {
 		all = "(" + all + ") OR NEAR(" + strings.Join(quoteTerms(terms), " ") + ", " + strconv.Itoa(len(terms)-1) + ")"
 	}
+	if len(phrase) > 0 {
+		all += ` OR "` + strings.Join(phrase, " ") + `"`
+	}
 	return all, strings.Join(quoted, " OR ")
+}
+
+// An identifier contributes one query hit only when all its components
+// are adjacent, in order. Index phrases by their final word to avoid
+// comparing every term at every position. Literal terms retain underscores.
+type snippetPhrase struct {
+	id     int
+	before []string
+}
+
+func snippetTerms(terms []string) (map[string][]int, map[string][]snippetPhrase) {
+	words := make(map[string][]int, len(terms))
+	phrases := make(map[string][]snippetPhrase)
+	for i, t := range terms {
+		literal := strings.ToLower(t)
+		words[literal] = append(words[literal], i)
+		alias := strings.ToLower(identifierAlias(t))
+		if alias == "" {
+			continue
+		}
+		if strings.Contains(literal, "_") {
+			// The alternate spelling of snake_case is the compact form.
+			words[alias] = append(words[alias], i)
+			alias = literal
+		}
+		parts := strings.Split(strings.ReplaceAll(alias, "_", " "), " ")
+		last := parts[len(parts)-1]
+		phrases[last] = append(phrases[last], snippetPhrase{i, parts[:len(parts)-1]})
+	}
+	return words, phrases
+}
+
+func componentSeparator(r rune) bool { return r == '_' || isWordSeparator(r) }
+
+// Each phrase has at most six short ASCII components. Bound the backward
+// scan by the available excerpt width, even across long separator runs.
+func (p snippetPhrase) start(text []rune, at, floor int) int {
+	for i := len(p.before) - 1; i >= 0; i-- {
+		for at > floor && componentSeparator(text[at-1]) {
+			at--
+		}
+		end := at
+		for at > floor && !componentSeparator(text[at-1]) {
+			at--
+		}
+		if at == end || (at > 0 && !componentSeparator(text[at-1])) ||
+			!strings.EqualFold(string(text[at:end]), p.before[i]) {
+			return -1
+		}
+	}
+	return at
 }
 
 // EvidenceSnippet selects a window in already redacted text. A recent
 // listing, a prefix containing warning signals or a stem-only match keeps
 // the original prefix. Never fetch a second, unredacted SQL substring.
 func EvidenceSnippet(text string, terms []string, limit int) (string, bool) {
+	var phrase []string
+	if len(terms) >= 3 && len(terms) <= 6 {
+		phrase = orderedPhrase(strings.Join(terms, " "))
+	}
+	return evidenceSnippet(text, terms, phrase, limit)
+}
+
+func evidenceSnippet(text string, terms, phrase []string, limit int) (string, bool) {
 	lead, cut := truncateRedactedSnippet(text, limit)
 	if !cut || limit < 8 || len(terms) == 0 || len(redact.DetectInjection(lead)) > 0 {
 		return lead, cut
 	}
 	terms = terms[:min(len(terms), maxQueryTerms)]
-	words := make(map[string]int, len(terms))
-	for i, t := range terms {
-		words[strings.ToLower(t)] = i
-		if alias := identifierAlias(t); alias != "" {
-			words[strings.ToLower(strings.ReplaceAll(alias, " ", "_"))] = i
-		}
+	words, phrases := snippetTerms(terms)
+	if len(phrase) > 0 {
+		n := len(phrase) - 1
+		key := strings.ToLower(phrase[n])
+		phrases[key] = append(phrases[key], snippetPhrase{-1, phrase[:n]})
 	}
 	// For each word end, its most recent occurrences give the tightest
 	// window containing the most distinct query words. Keep the earlier
@@ -92,22 +169,7 @@ func EvidenceSnippet(text string, terms []string, limit int) (string, bool) {
 	var last [maxQueryTerms]int
 	width := limit - 2 // reserve room for the leading ellipsis and space
 	best, first, end := 0, 0, 0
-	for i := 0; i < len(runes); {
-		if isWordSeparator(runes[i]) {
-			i++
-			continue
-		}
-		start := i
-		for i < len(runes) && !isWordSeparator(runes[i]) {
-			i++
-		}
-		if i-start > width {
-			continue
-		}
-		id, ok := words[strings.ToLower(string(runes[start:i]))]
-		if !ok {
-			continue
-		}
+	record := func(id, start, i int) bool {
 		last[id] = start + 1
 		hits, earliest := 0, start
 		for _, pos := range last[:len(terms)] {
@@ -119,8 +181,58 @@ func EvidenceSnippet(text string, terms []string, limit int) (string, bool) {
 		if hits > best || (hits == best && hits > 1 && i-earliest < end-first) {
 			best, first, end = hits, earliest, i
 		}
-		if hits == len(terms) && i <= limit {
-			return lead, true
+		return len(phrase) == 0 && hits == len(terms) && i <= limit
+	}
+scan:
+	for i := 0; i < len(runes); {
+		if isWordSeparator(runes[i]) {
+			i++
+			continue
+		}
+		start := i
+		// SQLite tokenizes underscores like punctuation. Check the
+		// components in order and also consider the full literal token.
+		var literal string
+		for i < len(runes) && !isWordSeparator(runes[i]) {
+			if runes[i] == '_' {
+				i++
+				continue
+			}
+			from := i
+			for i < len(runes) && !componentSeparator(runes[i]) {
+				i++
+			}
+			if len(phrases) == 0 || i-from > width {
+				continue
+			}
+			component := strings.ToLower(string(runes[from:i]))
+			if from == start && (i == len(runes) || runes[i] != '_') {
+				literal = component
+			}
+			for _, p := range phrases[component] {
+				left := p.start(runes, from, max(0, i-width))
+				if left < 0 {
+					continue
+				}
+				if p.id == -1 { // complete query in order
+					first, end = left, i
+					break scan
+				}
+				if record(p.id, left, i) {
+					return lead, true
+				}
+			}
+		}
+		if i-start > width {
+			continue
+		}
+		if literal == "" {
+			literal = strings.ToLower(string(runes[start:i]))
+		}
+		for _, id := range words[literal] {
+			if record(id, start, i) {
+				return lead, true
+			}
 		}
 	}
 	if end <= limit {

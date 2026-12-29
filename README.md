@@ -227,7 +227,9 @@ the MCP search tools) uses the same search path:
 
 Terms close together contribute more to keyword relevance. A search for
 `parseHTTPHeader` also finds `parse_http_header` and “parse HTTP header”.
-Long notes show a redacted excerpt around matching words where possible.
+Queries of three to six words also reward the complete phrase in order.
+Long notes can show the redacted passage around a matching identifier
+even when its components are separated by spaces or punctuation.
 
 Results are capped at 50 memories with 2,048-character snippets. The recency weight
 and half-life can be changed per command. For meaning-based retrieval you can index

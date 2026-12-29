@@ -11,6 +11,11 @@ distributed with the bundle before this file existed are not listed here.
 
 ### Added
 
+- Keyword search gives short ordered phrases additional weight before
+  selecting candidates. Long notes and compact MCP results can show the
+  passage corresponding to a camel-case or snake-case query across
+  punctuation and whitespace. Prefix warnings stay visible.
+
 - Keyword retrieval rewards nearby words and recognizes alternate spellings
   of code identifiers. Long results and compact MCP previews show the
   matching passage when possible. Duplicate detection compares the middle

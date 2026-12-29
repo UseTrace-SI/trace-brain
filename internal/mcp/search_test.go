@@ -275,3 +275,26 @@ func TestCompactSearchKeepsEvidenceAndRedaction(t *testing.T) {
 		t.Fatalf("lost evidence or split a marker: %q", m.Content)
 	}
 }
+
+func TestCompactSearchShowsIdentifierPhrase(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/m.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	note := strings.Repeat("legacy status ", 300) + "<private>omitted</private> handle HTTP request with backoff. " + strings.Repeat("later ", 300)
+	if err := store.Remember(ctx, db, "entry", "project", note, "manual", time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"handleHTTPRequest", "handle_http_request"} {
+		_, out, err := New(db).search(ctx, nil, searchInput{Query: query, Compact: true})
+		if err != nil || len(out.Memories) != 1 {
+			t.Fatalf("%s: %v %v", query, out, err)
+		}
+		got := out.Memories[0].Content
+		if !strings.Contains(got, "handle HTTP request with backoff") || strings.Contains(got, "omitted") || len([]rune(got)) > 123 || strings.Count(got, "⟨") != strings.Count(got, "⟩") {
+			t.Fatalf("%s: %q", query, got)
+		}
+	}
+}

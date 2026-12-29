@@ -54,8 +54,11 @@ everywhere.
 
    FTS5 gives additional weight to tightly grouped terms before the
    candidate limit. A query for `retry budget` also rewards “retry the
-   budget”. The proximity check accepts either order. Ties are broken
-   deterministically by recency and ID.
+   budget”. The proximity check accepts either order. Queries of three
+   to six words without underscores get an additional BM25 contribution
+   for the complete phrase in order, including any stopwords. Other
+   matches still qualify. A longer query never gets a bonus for just its
+   first few words. Ties are broken deterministically by recency and ID.
 4. **Duplicates.** Near-duplicates collapse to the best-ranked copy. Two memories
    are near-duplicates when they have the same scope and the same text, compared
    over the bounded redacted memory, ignoring only
@@ -64,8 +67,11 @@ everywhere.
    therefore merged. Punctuation and symbols are significant, so "x > y" and
    "x < y" stay distinct.
 5. **Excerpts.** Long keyword results use a window covering as many distinct
-   literal query words as possible. An ellipsis at the start signals omitted
-   text. A listing by time, a warning in the original prefix or a match
+   literal query words as possible, preferring the complete short phrase
+   when it fits. An identifier can anchor the excerpt on its adjacent
+   components, including across spaces, underscores, line breaks or
+   punctuation. Scattered components do not count. An ellipsis at the
+   start signals omitted text. A listing by time, a warning in the original prefix or a match
    found only by stemming keeps the original prefix. Both boundaries respect
    redaction markers. For oversized legacy rows Brain reads up to 65,537
    characters and uses the last 256 characters as an extra duplicate check.
